@@ -4,6 +4,7 @@
 
 import type {
   AdminUser,
+  AnnouncementChannel,
   AnnouncementColor,
   AnnouncementPreset,
   AuditLog,
@@ -635,6 +636,7 @@ export async function testDiscordWebhook(
 /* ===== Annonces Discord & Presets ===== */
 
 export async function sendAnnouncement(payload: {
+  channel: AnnouncementChannel;
   title: string;
   content: string;
   color: AnnouncementColor;
@@ -654,6 +656,7 @@ export async function fetchAnnouncementPresets(): Promise<AnnouncementPreset[]> 
 
 export async function createAnnouncementPreset(data: {
   name: string;
+  channel: AnnouncementChannel;
   title: string;
   content: string;
   color: AnnouncementColor;
@@ -670,6 +673,7 @@ export async function updateAnnouncementPreset(
   id: string,
   patch: {
     name?: string;
+    channel?: AnnouncementChannel;
     title?: string;
     content?: string;
     color?: AnnouncementColor;

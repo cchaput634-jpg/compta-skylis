@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import {
   Bookmark,
   CheckCircle2,
+  Flame,
   Megaphone,
   Save,
   Send,
+  ShieldAlert,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -15,8 +17,46 @@ import {
   sendAnnouncement,
   updateAnnouncementPreset,
 } from "@/lib/api";
-import type { AnnouncementColor, AnnouncementPreset } from "@/types";
+import type {
+  AnnouncementChannel,
+  AnnouncementColor,
+  AnnouncementPreset,
+} from "@/types";
 import { InlineConfirmButton, showToastMessage } from "./InlineConfirmButton";
+
+const CHANNEL_OPTIONS: ReadonlyArray<{
+  id: AnnouncementChannel;
+  label: string;
+  pingLabel: string;
+  authorLine: string;
+  emoji: string;
+  defaultColor: AnnouncementColor;
+}> = [
+  {
+    id: "citoyen",
+    label: "Annonce Citoyen",
+    pingLabel: "@Skyborn",
+    authorLine: "✦ SKYLIS · ANNONCE CITOYEN",
+    emoji: "📢",
+    defaultColor: "sky",
+  },
+  {
+    id: "nebuleuse",
+    label: "Annonce Nébuleuse",
+    pingLabel: "@Nébuleuse",
+    authorLine: "✦ SKYLIS · MILICE DES NÉBULEUSES",
+    emoji: "🛡️",
+    defaultColor: "purple",
+  },
+  {
+    id: "rituel",
+    label: "Annonce Rituel",
+    pingLabel: "@Skyborn",
+    authorLine: "✦ SKYLIS · RITUEL DE LA NATION",
+    emoji: "✨",
+    defaultColor: "gold",
+  },
+];
 
 const COLOR_OPTIONS: ReadonlyArray<{
   value: AnnouncementColor;
@@ -60,12 +100,16 @@ export function AnnouncementsPage() {
   const [presets, setPresets] = useState<AnnouncementPreset[]>([]);
   const [loadingPresets, setLoadingPresets] = useState(true);
 
+  const [channel, setChannel] = useState<AnnouncementChannel>("citoyen");
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState("");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [color, setColor] = useState<AnnouncementColor>("sky");
   const [pingSkyborn, setPingSkyborn] = useState(true);
+
+  const activeChannel =
+    CHANNEL_OPTIONS.find((c) => c.id === channel) ?? CHANNEL_OPTIONS[0];
 
   const [sending, setSending] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
@@ -83,6 +127,7 @@ export function AnnouncementsPage() {
 
   function loadPreset(p: AnnouncementPreset) {
     setActivePresetId(p.id);
+    setChannel(p.channel ?? "citoyen");
     setPresetName(p.name);
     setTitle(p.title);
     setContent(p.content);
@@ -95,7 +140,7 @@ export function AnnouncementsPage() {
     setPresetName("");
     setTitle("");
     setContent("");
-    setColor("sky");
+    setColor(activeChannel.defaultColor);
     setSentBanner(null);
   }
 
@@ -111,12 +156,14 @@ export function AnnouncementsPage() {
     const res = activePresetId
       ? await updateAnnouncementPreset(activePresetId, {
           name: cleanName,
+          channel,
           title: title.trim(),
           content: content.trim(),
           color,
         })
       : await createAnnouncementPreset({
           name: cleanName,
+          channel,
           title: title.trim(),
           content: content.trim(),
           color,
@@ -154,6 +201,7 @@ export function AnnouncementsPage() {
     setSending(true);
     setSentBanner(null);
     const res = await sendAnnouncement({
+      channel,
       title: title.trim(),
       content: content.trim(),
       color,
@@ -164,7 +212,9 @@ export function AnnouncementsPage() {
       showToastMessage(res.error);
       return;
     }
-    setSentBanner("Annonce envoyée dans le salon Annonce Citoyen sur Discord !");
+    setSentBanner(
+      `Annonce envoyée dans le salon ${activeChannel.label} sur Discord !`,
+    );
   }
 
   const activeColorMeta =
@@ -182,11 +232,42 @@ export function AnnouncementsPage() {
             modèles enregistrés.
           </p>
         </div>
+      </div>
 
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gold-100 border border-gold-300 text-gold-800 text-xs font-display tracking-wider">
-          <Megaphone className="h-4 w-4" />
-          <span>Canal : Annonce Citoyen</span>
-        </div>
+      {/* Sélecteur de canal Discord */}
+      <div className="mt-4 inline-flex items-center flex-wrap gap-1.5 p-1.5 rounded-xl bg-white/70 border border-sky-200/80 shadow-xs">
+        {CHANNEL_OPTIONS.map((ch) => {
+          const isActive = channel === ch.id;
+          const Icon =
+            ch.id === "nebuleuse"
+              ? ShieldAlert
+              : ch.id === "rituel"
+                ? Flame
+                : Megaphone;
+          return (
+            <button
+              key={ch.id}
+              type="button"
+              onClick={() => {
+                setChannel(ch.id);
+                if (!activePresetId) setColor(ch.defaultColor);
+                setSentBanner(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
+                isActive
+                  ? ch.id === "nebuleuse"
+                    ? "bg-purple-700 text-white shadow-xs"
+                    : ch.id === "rituel"
+                      ? "bg-amber-600 text-white shadow-xs"
+                      : "bg-sky-700 text-white shadow-xs"
+                  : "text-sky-800 hover:bg-sky-50"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{ch.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       <hr className="section-divider" />
@@ -261,7 +342,7 @@ export function AnnouncementsPage() {
                 onChange={(e) => setPingSkyborn(e.target.checked)}
                 className="accent-sky-600 h-4 w-4"
               />
-              <span>Taguer @Skyborn</span>
+              <span>Taguer {activeChannel.pingLabel}</span>
             </label>
           </div>
 
@@ -295,22 +376,22 @@ export function AnnouncementsPage() {
           {(title.trim() || content.trim()) && (
             <div className="space-y-1.5">
               <div className="text-[11px] font-display uppercase tracking-wider text-ink-soft">
-                Aperçu Discord (Annonce Citoyen)
+                Aperçu Discord ({activeChannel.label})
               </div>
               <div className="rounded-xl bg-[#2b2d31] text-[#dbdee1] p-3.5 space-y-2 text-sm">
                 {pingSkyborn && (
                   <div className="inline-block px-1.5 py-0.5 rounded bg-[#5865f2]/30 text-[#c9cdfb] text-xs font-medium">
-                    @Skyborn
+                    {activeChannel.pingLabel}
                   </div>
                 )}
                 <div
                   className={`rounded-lg bg-[#1e1f22] border-l-4 ${activeColorMeta.border} p-3 space-y-1.5`}
                 >
                   <div className="text-[11px] font-semibold text-teal-300">
-                    ✦ SKYLIS · ANNONCE OFFICIELLE
+                    {activeChannel.authorLine}
                   </div>
                   <div className="font-semibold text-white">
-                    📢 {title || "Titre de l'annonce"}
+                    {activeChannel.emoji} {title || "Titre de l'annonce"}
                   </div>
                   <div className="text-xs text-[#dbdee1] whitespace-pre-line leading-relaxed">
                     {content || "Contenu de ton annonce…"}
@@ -335,7 +416,9 @@ export function AnnouncementsPage() {
             >
               <Send className="h-4 w-4" />
               <span>
-                {sending ? "Envoi sur Discord…" : "Publier dans Annonce Citoyen"}
+                {sending
+                  ? "Envoi sur Discord…"
+                  : `Publier dans ${activeChannel.label}`}
               </span>
             </button>
           </div>
@@ -381,12 +464,16 @@ export function AnnouncementsPage() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span
                             className={`h-2.5 w-2.5 rounded-full shrink-0 ${cMeta.dot}`}
                           />
                           <span className="font-display text-sm font-semibold text-sky-900 truncate">
                             {p.name}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-ink-soft shrink-0">
+                            {CHANNEL_OPTIONS.find((ch) => ch.id === p.channel)
+                              ?.label ?? "Annonce Citoyen"}
                           </span>
                         </div>
                         <div className="text-xs font-medium text-ink mt-0.5 truncate">

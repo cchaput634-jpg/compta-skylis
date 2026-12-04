@@ -108,10 +108,12 @@ export interface DiscordWebhookSettings {
 }
 
 export type AnnouncementColor = "sky" | "gold" | "emerald" | "red" | "purple";
+export type AnnouncementChannel = "citoyen" | "nebuleuse" | "rituel";
 
 export interface AnnouncementPreset {
   id: string;
   name: string;
+  channel: AnnouncementChannel;
   title: string;
   content: string;
   color: AnnouncementColor;

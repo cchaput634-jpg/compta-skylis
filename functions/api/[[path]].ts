@@ -123,22 +123,24 @@ const ANNOUNCEMENT_COLORS: Record<string, number> = {
 async function sendAnnouncementDiscordWebhook(
   env: Env,
   payload: {
+    channel: string;
     title: string;
     content: string;
     color: string;
-    pingSkyborn: boolean;
+    pingRole: boolean;
     authorName: string;
   },
   originUrl: string,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; channelLabel: string }> {
+  const ch =
+    ANNOUNCEMENT_CHANNELS[payload.channel] ?? ANNOUNCEMENT_CHANNELS.citoyen;
   const webhookUrl =
-    (await getSetting(env, "discord_webhook_announcements")) ||
-    DEFAULT_ANNOUNCEMENTS_WEBHOOK;
+    (await getSetting(env, ch.settingKey)) || ch.defaultWebhook;
   if (!webhookUrl) {
     return {
       ok: false,
-      error:
-        "Le webhook du salon Annonces n'est pas encore configuré (Admin → Discord).",
+      channelLabel: ch.label,
+      error: `Le webhook du salon ${ch.label} n'est pas configuré.`,
     };
   }
 
@@ -148,11 +150,11 @@ async function sendAnnouncementDiscordWebhook(
 
   const embed = {
     author: {
-      name: "✦ SKYLIS · ANNONCE OFFICIELLE",
+      name: ch.authorLine,
       url: siteUrl,
       icon_url: logoUrl,
     },
-    title: `📢 ${payload.title}`,
+    title: `${ch.emoji} ${payload.title}`,
     url: siteUrl,
     description: payload.content.slice(0, 3900),
     color: embedColor,
@@ -169,9 +171,9 @@ async function sendAnnouncementDiscordWebhook(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username: "Skylis · Annonces",
+        username: ch.username,
         avatar_url: logoUrl,
-        content: payload.pingSkyborn ? DEFAULT_MISSIONS_PING : undefined,
+        content: payload.pingRole ? ch.pingRole : undefined,
         allowed_mentions: { parse: ["roles", "everyone", "users"] },
         embeds: [embed],
       }),
@@ -179,12 +181,13 @@ async function sendAnnouncementDiscordWebhook(
     if (!res.ok) {
       return {
         ok: false,
+        channelLabel: ch.label,
         error: `Discord a refusé l'envoi (HTTP ${res.status}). Vérifie l'URL du webhook.`,
       };
     }
-    return { ok: true };
+    return { ok: true, channelLabel: ch.label };
   } catch (err) {
-    return { ok: false, error: String(err) };
+    return { ok: false, channelLabel: ch.label, error: String(err) };
   }
 }
 
@@ -204,9 +207,11 @@ async function handleAnnouncements(
     if (!title) return json({ error: "Titre manquant" }, 400);
     if (!content) return json({ error: "Contenu manquant" }, 400);
 
+    const channelRaw = str(body.channel) ?? "citoyen";
+    const channel = channelRaw in ANNOUNCEMENT_CHANNELS ? channelRaw : "citoyen";
     const colorRaw = str(body.color) ?? "sky";
     const color = colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : "sky";
-    const pingSkyborn = body.ping_skyborn !== false;
+    const pingRole = body.ping_skyborn !== false;
 
     const citizen = await env.DB.prepare(
       "SELECT name FROM citizens WHERE discord_id = ? LIMIT 1",
@@ -217,25 +222,39 @@ async function handleAnnouncements(
 
     const result = await sendAnnouncementDiscordWebhook(
       env,
-      { title, content, color, pingSkyborn, authorName },
+      { channel, title, content, color, pingRole, authorName },
       new URL(request.url).origin,
     );
     if (!result.ok) {
       return json({ error: result.error ?? "Échec de l'envoi Discord." }, 400);
     }
 
-    await logAction(env, guard.user, "announcements", "Annonce Discord publiée", title);
+    await logAction(
+      env,
+      guard.user,
+      "announcements",
+      `${result.channelLabel} publiée`,
+      title,
+    );
     return json({ ok: true });
   }
 
   // GET /api/announcements/presets — liste des presets
   if (parts[2] === "presets" && !parts[3] && request.method === "GET") {
     const rows = await env.DB.prepare(
-      `SELECT id, name, title, content, color, created_by, created_at, updated_at
+      `SELECT id, name, channel, title, content, color, created_by, created_at, updated_at
          FROM announcement_presets
         ORDER BY updated_at DESC, name COLLATE NOCASE`,
     ).all();
-    return json(rows.results ?? []);
+    return json(
+      (rows.results ?? []).map((r: Record<string, unknown>) => ({
+        ...r,
+        channel:
+          typeof r.channel === "string" && r.channel in ANNOUNCEMENT_CHANNELS
+            ? r.channel
+            : "citoyen",
+      })),
+    );
   }
 
   // POST /api/announcements/presets — créer un preset
@@ -247,6 +266,8 @@ async function handleAnnouncements(
     if (!name) return json({ error: "Nom du preset manquant" }, 400);
     if (!title) return json({ error: "Titre manquant" }, 400);
     if (!content) return json({ error: "Contenu manquant" }, 400);
+    const channelRaw = str(body.channel) ?? "citoyen";
+    const channel = channelRaw in ANNOUNCEMENT_CHANNELS ? channelRaw : "citoyen";
     const colorRaw = str(body.color) ?? "sky";
     const color = colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : "sky";
     const id = crypto.randomUUID();
@@ -254,10 +275,10 @@ async function handleAnnouncements(
 
     await env.DB.prepare(
       `INSERT INTO announcement_presets
-         (id, name, title, content, color, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, channel, title, content, color, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(id, name, title, content, color, guard.user.discord_id, now, now)
+      .bind(id, name, channel, title, content, color, guard.user.discord_id, now, now)
       .run();
     return json({ id });
   }
@@ -266,12 +287,13 @@ async function handleAnnouncements(
   if (parts[2] === "presets" && parts[3] && request.method === "PATCH") {
     const id = decodeURIComponent(parts[3]);
     const existing = await env.DB.prepare(
-      "SELECT id, name, title, content, color FROM announcement_presets WHERE id = ?",
+      "SELECT id, name, channel, title, content, color FROM announcement_presets WHERE id = ?",
     )
       .bind(id)
       .first<{
         id: string;
         name: string;
+        channel: string | null;
         title: string;
         content: string;
         color: string;
@@ -280,6 +302,11 @@ async function handleAnnouncements(
 
     const body = await readJsonBody(request);
     const nextName = str(body.name) ?? existing.name;
+    const channelRaw = str(body.channel);
+    const nextChannel =
+      channelRaw && channelRaw in ANNOUNCEMENT_CHANNELS
+        ? channelRaw
+        : (existing.channel ?? "citoyen");
     const nextTitle = str(body.title) ?? existing.title;
     const nextContent = str(body.content) ?? existing.content;
     const colorRaw = str(body.color);
@@ -288,10 +315,10 @@ async function handleAnnouncements(
 
     await env.DB.prepare(
       `UPDATE announcement_presets
-          SET name = ?, title = ?, content = ?, color = ?, updated_at = ?
+          SET name = ?, channel = ?, title = ?, content = ?, color = ?, updated_at = ?
         WHERE id = ?`,
     )
-      .bind(nextName, nextTitle, nextContent, nextColor, Date.now(), id)
+      .bind(nextName, nextChannel, nextTitle, nextContent, nextColor, Date.now(), id)
       .run();
     return json({ ok: true });
   }
@@ -1358,8 +1385,53 @@ async function setSetting(env: Env, key: string, value: string | null) {
 const DEFAULT_MISSIONS_WEBHOOK =
   "https://discord.com/api/webhooks/1578456942064566392/KDs5QNX2pjo9VZYbASegY5HzY2crJAJioGRhWRO4dI_J_PWJ2q-onOndYcrAL3qFFm12";
 const DEFAULT_MISSIONS_PING = "<@&1552483145524187217>";
-const DEFAULT_ANNOUNCEMENTS_WEBHOOK =
-  "https://discord.com/api/webhooks/1578467664496431206/y7jfU2y6xtmATCSqXXhzTpPCaEFFZNxmJXnjZ08HkiKWOtR8oQ8d_9lTg4kvsMblPLZT";
+
+interface AnnouncementChannelConfig {
+  id: "citoyen" | "nebuleuse" | "rituel";
+  label: string;
+  settingKey: string;
+  defaultWebhook: string;
+  pingRole: string;
+  authorLine: string;
+  emoji: string;
+  username: string;
+}
+
+const ANNOUNCEMENT_CHANNELS: Record<string, AnnouncementChannelConfig> = {
+  citoyen: {
+    id: "citoyen",
+    label: "Annonce Citoyen",
+    settingKey: "discord_webhook_announcements",
+    defaultWebhook:
+      "https://discord.com/api/webhooks/1578467664496431206/y7jfU2y6xtmATCSqXXhzTpPCaEFFZNxmJXnjZ08HkiKWOtR8oQ8d_9lTg4kvsMblPLZT",
+    pingRole: "<@&1552483145524187217>", // @Skyborn
+    authorLine: "✦ SKYLIS · ANNONCE CITOYEN",
+    emoji: "📢",
+    username: "Skylis · Annonces",
+  },
+  nebuleuse: {
+    id: "nebuleuse",
+    label: "Annonce Nébuleuse",
+    settingKey: "discord_webhook_announcements_nebuleuse",
+    defaultWebhook:
+      "https://discord.com/api/webhooks/1578470015110480022/YPuYYX7bASdJO8gE1xlC9U51eWQxiBVHM6IDd4WmHN-pJfbPaw17TR7Ua4N2DUzMdR-S",
+    pingRole: "<@&1552484323901308978>", // @Nébuleuse
+    authorLine: "✦ SKYLIS · MILICE DES NÉBULEUSES",
+    emoji: "🛡️",
+    username: "Skylis · Nébuleuses",
+  },
+  rituel: {
+    id: "rituel",
+    label: "Annonce Rituel",
+    settingKey: "discord_webhook_announcements_rituel",
+    defaultWebhook:
+      "https://discord.com/api/webhooks/1578470307998474301/UMMz-_AQ-Mb4mi73SsqAwIKOQYN-kg5ls4WEVHH3JPYGWGmuYIgex0GrRVDRIcESY51Y",
+    pingRole: "<@&1552483145524187217>", // @Skyborn
+    authorLine: "✦ SKYLIS · RITUEL DE LA NATION",
+    emoji: "✨",
+    username: "Skylis · Rituels",
+  },
+};
 
 async function sendFreeMissionDiscordWebhook(
   env: Env,
@@ -3186,7 +3258,7 @@ async function handleAdmin(
         getSetting(env, "discord_webhook_announcements"),
       ]);
       const url = storedUrl || DEFAULT_MISSIONS_WEBHOOK;
-      const effectiveAnnUrl = annUrl || DEFAULT_ANNOUNCEMENTS_WEBHOOK;
+      const effectiveAnnUrl = annUrl || ANNOUNCEMENT_CHANNELS.citoyen.defaultWebhook;
       return json({
         missions_configured: Boolean(url),
         missions_hint: url ? `…${url.slice(-10)}` : null,
@@ -3247,11 +3319,12 @@ async function handleAdmin(
         const res = await sendAnnouncementDiscordWebhook(
           env,
           {
-            title: "Test du salon Annonces",
+            channel: "citoyen",
+            title: "Test du salon Annonce Citoyen",
             content:
-              "Le salon des annonces est bien relié au Portail des Skyborns ! Les prochaines annonces officielles seront publiées ici.",
+              "Le salon Annonce Citoyen est bien relié au Portail des Skyborns !",
             color: "gold",
-            pingSkyborn: false,
+            pingRole: false,
             authorName: guard.user.username,
           },
           new URL(request.url).origin,
@@ -3624,8 +3697,10 @@ async function ensureSchema(env: Env) {
        created_at INTEGER NOT NULL
      )`,
     `CREATE TABLE IF NOT EXISTS announcement_presets (
-       id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
-       content TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'sky',
+       id TEXT PRIMARY KEY, name TEXT NOT NULL,
+       channel TEXT NOT NULL DEFAULT 'citoyen',
+       title TEXT NOT NULL, content TEXT NOT NULL,
+       color TEXT NOT NULL DEFAULT 'sky',
        created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
   ];
@@ -3640,6 +3715,7 @@ async function ensureSchema(env: Env) {
     "ALTER TABLE notes ADD COLUMN pos_x REAL",
     "ALTER TABLE notes ADD COLUMN pos_y REAL",
     "ALTER TABLE missions ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE announcement_presets ADD COLUMN channel TEXT NOT NULL DEFAULT 'citoyen'",
   ];
   for (const a of alters) {
     try {
