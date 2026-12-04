@@ -68,6 +68,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (section === "ranks") return handleRanks(request, env, parts);
   if (section === "citizens") return handleCitizens(request, env, parts);
+  if (section === "pending-users") return handlePendingUsers(request, env, parts);
   if (section === "missions") return handleMissions(request, env, parts);
   if (section === "reports") return handleReports(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
@@ -832,6 +833,105 @@ async function handleCitizens(
       .bind(id)
       .run();
     await env.DB.prepare("DELETE FROM citizens WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
+   UTILISATEURS EN ATTENTE DE VALIDATION (coin gestionnaires)
+   ========================================================= */
+
+async function handlePendingUsers(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  const guard = await requirePermissionAny(env, request, [
+    "citizens.edit",
+    "manage_users",
+  ]);
+  if (guard instanceof Response) return guard;
+
+  // GET /api/pending-users — comptes Discord sans rôle et sans fiche Skyborn liée
+  if (!parts[2] && request.method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT u.discord_id, u.username, u.avatar, u.created_at, u.last_seen
+         FROM users u
+        WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.discord_id)
+          AND NOT EXISTS (SELECT 1 FROM citizens c WHERE c.discord_id = u.discord_id)
+        ORDER BY u.created_at DESC`,
+    ).all<{
+      discord_id: string;
+      username: string;
+      avatar: string | null;
+      created_at: number;
+      last_seen: number;
+    }>();
+    return json(rows.results ?? []);
+  }
+
+  // POST /api/pending-users/:discordId/approve — valide en attribuant un rôle non-super (et/ou liant une fiche)
+  if (parts[2] && parts[3] === "approve" && request.method === "POST") {
+    const targetId = decodeURIComponent(parts[2]);
+    const body = await readJsonBody(request);
+    const roleId = str(body.role_id);
+    const citizenId = str(body.citizen_id);
+
+    if (!roleId && !citizenId) {
+      return json({ error: "Choisis au moins un rôle ou une fiche Skyborn." }, 400);
+    }
+
+    const now = Date.now();
+    if (roleId) {
+      const validRole = await env.DB.prepare(
+        "SELECT id FROM roles WHERE id = ? AND is_super = 0",
+      )
+        .bind(roleId)
+        .first<{ id: string }>();
+      if (!validRole) return json({ error: "Rôle invalide" }, 400);
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO user_roles (user_id, role_id, granted_at) VALUES (?, ?, ?)",
+      )
+        .bind(targetId, roleId, now)
+        .run();
+    }
+
+    if (citizenId) {
+      await env.DB.prepare(
+        `UPDATE citizens
+            SET discord_id = ?, title = NULL, updated_at = ?
+          WHERE id = ? AND (discord_id IS NULL OR TRIM(discord_id) = '')`,
+      )
+        .bind(targetId, now, citizenId)
+        .run();
+    }
+
+    return json({ ok: true });
+  }
+
+  // DELETE /api/pending-users/:discordId — refuse / supprime un compte en attente
+  if (parts[2] && !parts[3] && request.method === "DELETE") {
+    const targetId = decodeURIComponent(parts[2]);
+    // Sécurité : ne supprime que si le compte est effectivement encore en attente
+    const stillPending = await env.DB.prepare(
+      `SELECT 1 FROM users u
+        WHERE u.discord_id = ?
+          AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.discord_id)
+          AND NOT EXISTS (SELECT 1 FROM citizens c WHERE c.discord_id = u.discord_id)`,
+    )
+      .bind(targetId)
+      .first();
+    if (!stillPending) {
+      return json({ error: "Ce compte est déjà validé." }, 409);
+    }
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?")
+      .bind(targetId)
+      .run();
+    await env.DB.prepare("DELETE FROM users WHERE discord_id = ?")
+      .bind(targetId)
+      .run();
     return json({ ok: true });
   }
 

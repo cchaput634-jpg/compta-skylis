@@ -602,6 +602,40 @@ export async function deleteRole(roleId: string): Promise<void> {
   );
 }
 
+export interface PendingUser {
+  discord_id: string;
+  username: string;
+  avatar: string | null;
+  created_at: number;
+  last_seen: number;
+}
+
+export async function fetchPendingUsers(): Promise<PendingUser[]> {
+  return (await apiJson<PendingUser[]>("/api/pending-users")) ?? [];
+}
+
+export async function approvePendingUser(
+  discordId: string,
+  payload: { role_id?: string; citizen_id?: string },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/pending-users/${encodeURIComponent(discordId)}/approve`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function rejectPendingUser(discordId: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(
+    `/api/pending-users/${encodeURIComponent(discordId)}`,
+    { method: "DELETE" },
+  );
+}
+
 /* ===== Admin : utilisateurs ===== */
 
 export async function fetchUsers(): Promise<AdminUser[]> {

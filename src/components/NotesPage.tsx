@@ -4,6 +4,7 @@ import {
   Eye,
   Globe,
   Lock,
+  Maximize2,
   Pencil,
   Pin,
   PinOff,
@@ -72,6 +73,7 @@ export function NotesPage({
   const [board, setBoard] = useState<NoteScope>("nation");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<NoteItem | "new" | null>(null);
+  const [reading, setReading] = useState<NoteItem | null>(null);
 
   // État de drag & drop en direct sur le tableau en liège
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -140,12 +142,17 @@ export function NotesPage({
 
   async function handleTogglePin(n: NoteItem) {
     await updateNote(n.id, { pinned: !n.pinned });
-    await refresh();
+    const updated = await fetchNotes();
+    setNotes(updated);
+    if (reading?.id === n.id) {
+      setReading(updated.find((x) => x.id === n.id) ?? null);
+    }
   }
 
   async function handleDelete(n: NoteItem) {
     if (!confirm(`Supprimer le post-it « ${n.title} » ?`)) return;
     await deleteNote(n.id);
+    if (reading?.id === n.id) setReading(null);
     await refresh();
   }
 
@@ -220,6 +227,10 @@ export function NotesPage({
         ),
       );
       await updateNote(noteId, { pos_x: finalPos.x, pos_y: finalPos.y });
+    } else {
+      // Simple clic sans glisser → ouvre la lecture agrandie du post-it
+      const target = notes.find((item) => item.id === noteId);
+      if (target) setReading(target);
     }
   }
 
@@ -335,14 +346,19 @@ export function NotesPage({
                     onPointerDown={(e) => handlePointerDown(e, n, idx)}
                     onPointerMove={handlePointerMove}
                     onPointerUp={handlePointerUp}
+                    onClick={() => {
+                      if (!canEditCurrent) setReading(n);
+                    }}
                     style={{
                       left: `${x}%`,
                       top: `${y}px`,
                       transform: `rotate(${tilt}deg)${isDragging ? " scale(1.04)" : ""}`,
                       zIndex: isDragging ? 40 : n.pinned ? 20 : 10,
                     }}
-                    className={`cork-note paper-${n.color} group absolute w-[212px] min-h-[196px] p-4 pt-6 flex flex-col ${
-                      canEditCurrent ? "cursor-grab active:cursor-grabbing" : ""
+                    className={`cork-note paper-${n.color} group absolute w-[216px] h-[216px] overflow-hidden p-4 pt-6 flex flex-col ${
+                      canEditCurrent
+                        ? "cursor-grab active:cursor-grabbing"
+                        : "cursor-pointer"
                     }`}
                   >
                     {/* Punaise centrée en haut */}
@@ -352,51 +368,67 @@ export function NotesPage({
                     />
 
                     {/* Boutons discrets au survol */}
-                    {canEditCurrent && (
-                      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity bg-black/10 rounded-md p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePin(n)}
-                          className="p-1 rounded hover:bg-black/15"
-                          title={n.pinned ? "Punaise standard" : "Punaise dorée (épingler)"}
-                        >
-                          {n.pinned ? (
-                            <PinOff className="h-3 w-3" />
-                          ) : (
-                            <Pin className="h-3 w-3" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditing(n)}
-                          className="p-1 rounded hover:bg-black/15"
-                          title="Modifier"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(n)}
-                          className="p-1 rounded hover:bg-red-600/25 text-red-900"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    )}
+                    <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity bg-black/10 rounded-md p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setReading(n)}
+                        className="p-1 rounded hover:bg-black/15"
+                        title="Agrandir pour lire"
+                      >
+                        <Maximize2 className="h-3 w-3" />
+                      </button>
+                      {canEditCurrent && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePin(n)}
+                            className="p-1 rounded hover:bg-black/15"
+                            title={n.pinned ? "Punaise standard" : "Punaise dorée (épingler)"}
+                          >
+                            {n.pinned ? (
+                              <PinOff className="h-3 w-3" />
+                            ) : (
+                              <Pin className="h-3 w-3" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditing(n)}
+                            className="p-1 rounded hover:bg-black/15"
+                            title="Modifier"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(n)}
+                            className="p-1 rounded hover:bg-red-600/25 text-red-900"
+                            title="Supprimer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
 
-                    <h2 className="font-display text-[15px] font-semibold leading-snug break-words">
+                    <h2 className="font-display text-[14px] font-semibold leading-snug line-clamp-2 break-words shrink-0">
                       {n.title}
                     </h2>
 
                     {n.content && (
-                      <p className="mt-1.5 text-[14px] leading-snug whitespace-pre-line break-words flex-1">
+                      <p className="mt-1.5 text-[13px] leading-snug whitespace-pre-line break-words line-clamp-4 flex-1 overflow-hidden">
                         {n.content}
                       </p>
                     )}
 
+                    {(n.content?.length ?? 0) > 110 && (
+                      <div className="mt-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                        Cliquer pour lire en entier →
+                      </div>
+                    )}
+
                     {n.scope === "council" && n.shared_with?.length > 0 && (
-                      <div className="mt-2 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-black/10 truncate max-w-full">
+                      <div className="mt-1 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-black/10 truncate max-w-full shrink-0">
                         <Eye className="h-2.5 w-2.5 shrink-0" />
                         <span className="truncate">
                           +{n.shared_with.map((s) => s.name).join(", ")}
@@ -404,7 +436,7 @@ export function NotesPage({
                       </div>
                     )}
 
-                    <div className="mt-3 pt-1.5 border-t border-black/10 flex items-center justify-between text-[10px] opacity-65">
+                    <div className="mt-auto pt-1.5 border-t border-black/10 flex items-center justify-between text-[10px] opacity-65 shrink-0">
                       <span className="truncate max-w-[100px]">
                         {n.created_by_name || "Anonyme"}
                       </span>
@@ -420,14 +452,18 @@ export function NotesPage({
               {visible.map((n) => (
                 <article
                   key={n.id}
+                  onClick={() => setReading(n)}
                   style={{ transform: `rotate(${getNoteTilt(n.id) * 0.5}deg)` }}
-                  className={`cork-note paper-${n.color} relative min-h-[175px] p-4 pt-6 flex flex-col`}
+                  className={`cork-note paper-${n.color} relative h-[205px] overflow-hidden p-4 pt-6 flex flex-col cursor-pointer`}
                 >
                   <span
                     className={`pushpin ${n.pinned ? "pushpin-gold" : ""} absolute top-2 left-1/2 -translate-x-1/2`}
                   />
                   {canEditCurrent && (
-                    <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
+                    <div
+                      className="absolute top-1.5 right-1.5 flex items-center gap-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
                         onClick={() => handleTogglePin(n)}
@@ -455,23 +491,28 @@ export function NotesPage({
                       </button>
                     </div>
                   )}
-                  <h2 className="font-display text-base font-semibold leading-snug break-words">
+                  <h2 className="font-display text-base font-semibold leading-snug line-clamp-2 break-words shrink-0">
                     {n.title}
                   </h2>
                   {n.content && (
-                    <p className="mt-1.5 text-sm leading-snug whitespace-pre-line break-words flex-1">
+                    <p className="mt-1.5 text-sm leading-snug whitespace-pre-line break-words line-clamp-4 flex-1 overflow-hidden">
                       {n.content}
                     </p>
                   )}
+                  {(n.content?.length ?? 0) > 110 && (
+                    <div className="mt-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                      Toucher pour lire →
+                    </div>
+                  )}
                   {n.scope === "council" && n.shared_with?.length > 0 && (
-                    <div className="mt-2 inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-black/10 truncate max-w-full">
+                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-black/10 truncate max-w-full shrink-0">
                       <Eye className="h-3 w-3 shrink-0" />
                       <span className="truncate">
                         +{n.shared_with.map((s) => s.name).join(", ")}
                       </span>
                     </div>
                   )}
-                  <div className="mt-3 pt-1.5 border-t border-black/10 flex items-center justify-between text-[11px] opacity-65">
+                  <div className="mt-auto pt-1.5 border-t border-black/10 flex items-center justify-between text-[11px] opacity-65 shrink-0">
                     <span>{n.created_by_name || "Anonyme"}</span>
                     <span>{formatDate(n.updated_at)}</span>
                   </div>
@@ -481,6 +522,25 @@ export function NotesPage({
           </>
         )}
       </div>
+
+      <AnimatePresence>
+        {reading && (
+          <NoteReaderModal
+            note={reading}
+            canEdit={
+              reading.scope === "council" ? canEditCouncil : canEditNation
+            }
+            onClose={() => setReading(null)}
+            onTogglePin={() => handleTogglePin(reading)}
+            onEdit={() => {
+              const target = reading;
+              setReading(null);
+              setEditing(target);
+            }}
+            onDelete={() => handleDelete(reading)}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {editing && (
@@ -500,6 +560,143 @@ export function NotesPage({
         )}
       </AnimatePresence>
     </section>
+  );
+}
+
+function NoteReaderModal({
+  note,
+  canEdit,
+  onClose,
+  onTogglePin,
+  onEdit,
+  onDelete,
+}: {
+  note: NoteItem;
+  canEdit: boolean;
+  onClose: () => void;
+  onTogglePin: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.94, y: 16, opacity: 0 }}
+        animate={{ scale: 1, y: 0, opacity: 1 }}
+        exit={{ scale: 0.94, y: 16, opacity: 0 }}
+        onClick={(e) => e.stopPropagation()}
+        className="card relative w-full max-w-2xl max-h-[88vh] flex flex-col p-0 overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fermer"
+          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50 z-10"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <header className="px-6 pt-6 pb-4 border-b border-sky-200 space-y-2">
+          <div className="flex items-center flex-wrap gap-2">
+            <span className="badge text-xs">
+              {note.scope === "council" ? (
+                <>
+                  <Lock className="h-3 w-3" /> Haut Conseil
+                </>
+              ) : (
+                <>
+                  <Globe className="h-3 w-3" /> Nation
+                </>
+              )}
+            </span>
+            {note.pinned && (
+              <span className="badge-gold badge text-xs">
+                <Pin className="h-3 w-3" /> Épinglé
+              </span>
+            )}
+          </div>
+
+          <h2 className="font-display text-2xl text-sky-gradient tracking-wider pr-8">
+            {note.title}
+          </h2>
+
+          <div className="flex items-center flex-wrap gap-3 text-xs text-ink-soft">
+            <span>Par {note.created_by_name || "Anonyme"}</span>
+            <span>· Mis à jour le {formatDate(note.updated_at)}</span>
+          </div>
+
+          {note.scope === "council" && note.shared_with?.length > 0 && (
+            <div className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-purple-100 text-purple-800 border border-purple-300">
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Partagé avec : {note.shared_with.map((s) => s.name).join(", ")}
+              </span>
+            </div>
+          )}
+        </header>
+
+        <div className="flex-1 min-h-0 overflow-auto p-6 fancy-scroll">
+          {note.content ? (
+            <div className="text-base sm:text-lg text-ink whitespace-pre-line leading-relaxed">
+              {note.content}
+            </div>
+          ) : (
+            <div className="text-sm italic text-ink-soft">
+              Ce post-it ne contient pas de texte supplémentaire.
+            </div>
+          )}
+        </div>
+
+        <footer className="px-6 py-3.5 border-t border-sky-200 flex items-center justify-between gap-2 flex-wrap">
+          {canEdit ? (
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={onTogglePin}
+                className="btn-ghost text-xs py-1.5"
+              >
+                {note.pinned ? (
+                  <>
+                    <PinOff className="h-3.5 w-3.5" /> Retirer la punaise dorée
+                  </>
+                ) : (
+                  <>
+                    <Pin className="h-3.5 w-3.5" /> Punaise dorée
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onEdit}
+                className="btn-ghost text-xs py-1.5"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Modifier
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                className="btn-danger text-xs py-1.5"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Supprimer
+              </button>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <button type="button" onClick={onClose} className="btn-primary text-xs py-1.5">
+            Fermer
+          </button>
+        </footer>
+      </motion.div>
+    </motion.div>
   );
 }
 

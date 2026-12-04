@@ -21,6 +21,7 @@ import { ReportsPage } from "@/components/ReportsPage";
 import { NotesPage } from "@/components/NotesPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
+import { PendingAccessWidget } from "@/components/PendingAccessWidget";
 
 const THEME_STORAGE_KEY = "skylis-theme";
 
@@ -212,6 +213,13 @@ export function App() {
           />
         )}
       </main>
+
+      {(me.isSuper || can("manage_users") || can("citizens.edit")) && (
+        <PendingAccessWidget
+          refreshKey={adminVersion}
+          onApproved={() => setAdminVersion((v) => v + 1)}
+        />
+      )}
 
       <AnimatePresence>
         {claimOptions && claimOptions.length > 0 && !claimDismissed && (
