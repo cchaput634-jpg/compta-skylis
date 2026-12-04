@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS missions (
   money_reward    INTEGER NOT NULL DEFAULT 0,
   min_rank        TEXT NOT NULL DEFAULT 'citoyen',
   is_custom       INTEGER NOT NULL DEFAULT 0, -- mission personnalisée (Aspirant+)
-  is_confidential INTEGER NOT NULL DEFAULT 0, -- réservée à Seraph / Lunio / Astra (hors Lunos)
+  is_free         INTEGER NOT NULL DEFAULT 0, -- mission libre récurrente (choisie librement par les Skyborns)
+  is_confidential INTEGER NOT NULL DEFAULT 0, -- réservée aux rôles avec missions.confidential
   status          TEXT NOT NULL DEFAULT 'open', -- open, in_progress, completed, failed
   due_at          INTEGER,
   created_by      TEXT NOT NULL,
@@ -215,3 +216,10 @@ CREATE TABLE IF NOT EXISTS expenses (
 
 CREATE INDEX IF NOT EXISTS idx_expenses_occurred ON expenses(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category);
+
+/* ===== Paramètres globaux (Webhooks Discord, etc.) ===== */
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

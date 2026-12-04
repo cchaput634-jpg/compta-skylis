@@ -85,6 +85,7 @@ export interface Mission {
   money_reward: number;
   min_rank: RankId;
   is_custom: boolean;
+  is_free: boolean;
   is_confidential: boolean;
   status: MissionStatus;
   due_at: number | null;
@@ -92,7 +93,14 @@ export interface Mission {
   created_at: number;
   completed_at: number | null;
   points_credited: boolean;
+  is_joined?: boolean;
   assignees: MissionAssignee[];
+}
+
+export interface DiscordWebhookSettings {
+  missions_configured: boolean;
+  missions_hint: string | null;
+  missions_ping: string;
 }
 
 export type ReportCategory = "mission" | "incident" | "situation";

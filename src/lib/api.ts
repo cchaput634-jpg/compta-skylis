@@ -6,6 +6,7 @@ import type {
   AdminUser,
   Citizen,
   CitizenPointsResponse,
+  DiscordWebhookSettings,
   Donation,
   Expense,
   Gain,
@@ -276,16 +277,20 @@ export async function createMission(data: {
   money_reward?: number;
   min_rank?: RankId;
   is_custom?: boolean;
+  is_free?: boolean;
   is_confidential?: boolean;
   status?: MissionStatus;
   due_at?: number | null;
   assignee_ids?: string[];
-}): Promise<{ id: string } | { error: string }> {
-  const res = await apiJsonOrError<{ id: string }>("/api/missions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+}): Promise<{ id: string; discord_notified?: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string; discord_notified?: boolean }>(
+    "/api/missions",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+  );
   return res.data ?? { error: res.error ?? "Erreur inconnue" };
 }
 
@@ -298,6 +303,7 @@ export async function updateMission(
     money_reward?: number;
     min_rank?: RankId;
     is_custom?: boolean;
+    is_free?: boolean;
     is_confidential?: boolean;
     status?: MissionStatus;
     due_at?: number | null;
@@ -311,6 +317,26 @@ export async function updateMission(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function joinMission(
+  id: string,
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/missions/${encodeURIComponent(id)}/join`,
+    { method: "POST" },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function leaveMission(
+  id: string,
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/missions/${encodeURIComponent(id)}/leave`,
+    { method: "POST" },
   );
   return res.data ?? { error: res.error ?? "Erreur inconnue" };
 }
@@ -561,6 +587,33 @@ export async function deleteExpense(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/expenses/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/* ===== Admin : Discord Webhooks ===== */
+
+export async function fetchDiscordSettings(): Promise<DiscordWebhookSettings | null> {
+  return apiJson<DiscordWebhookSettings>("/api/admin/discord");
+}
+
+export async function saveDiscordSettings(payload: {
+  missions_webhook_url?: string;
+  missions_ping?: string;
+}): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>("/api/admin/discord", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function testDiscordWebhook(): Promise<
+  { ok: boolean } | { error: string }
+> {
+  const res = await apiJsonOrError<{ ok: boolean }>("/api/admin/discord/test", {
+    method: "POST",
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
 }
 
 /* ===== Admin : rôles ===== */

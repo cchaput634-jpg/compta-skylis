@@ -4,13 +4,17 @@ import {
   Calendar,
   CheckCircle2,
   Coins,
+  Compass,
   Lock,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   ScrollText,
   Sparkles,
   Trash2,
+  UserMinus,
+  UserPlus,
   Users,
   X,
   XCircle,
@@ -20,6 +24,8 @@ import {
   deleteMission,
   fetchCitizens,
   fetchMissions,
+  joinMission,
+  leaveMission,
   updateMission,
 } from "@/lib/api";
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
@@ -72,9 +78,11 @@ export function MissionsPage({
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Mission | "new" | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [onlyFree, setOnlyFree] = useState(false);
   const [onlyConfidential, setOnlyConfidential] = useState(false);
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState<string | null>(null);
+  const [busyMissionId, setBusyMissionId] = useState<string | null>(null);
 
   async function refresh() {
     setLoading(true);
@@ -113,10 +121,65 @@ export function MissionsPage({
     await refresh();
   }
 
+  async function handleJoin(m: Mission) {
+    setBusyMissionId(m.id);
+    const res = await joinMission(m.id);
+    setBusyMissionId(null);
+    if ("error" in res) {
+      showToast(`Erreur : ${res.error}`);
+      return;
+    }
+    showToast(`Tu as pris la mission « ${m.title} » !`);
+    await refresh();
+  }
+
+  async function handleLeave(m: Mission) {
+    setBusyMissionId(m.id);
+    const res = await leaveMission(m.id);
+    setBusyMissionId(null);
+    if ("error" in res) {
+      showToast(`Erreur : ${res.error}`);
+      return;
+    }
+    showToast(`Tu as quitté la mission « ${m.title} ».`);
+    await refresh();
+  }
+
+  async function handleRepublish(m: Mission) {
+    setBusyMissionId(m.id);
+    const res = await createMission({
+      title: m.title,
+      description: m.description ?? undefined,
+      points_reward: m.points_reward ?? undefined,
+      money_reward: m.money_reward,
+      min_rank: m.min_rank,
+      is_custom: m.is_custom,
+      is_free: true,
+      status: "open",
+    });
+    setBusyMissionId(null);
+    if ("error" in res) {
+      showToast(`Erreur : ${res.error}`);
+      return;
+    }
+    showToast(
+      res.discord_notified
+        ? `Mission libre republiée et annoncée sur Discord !`
+        : `Mission libre republiée !`,
+    );
+    await refresh();
+  }
+
+  const freeCount = useMemo(
+    () => missions.filter((m) => m.is_free).length,
+    [missions],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return missions.filter((m) => {
       if (statusFilter !== "all" && m.status !== statusFilter) return false;
+      if (onlyFree && !m.is_free) return false;
       if (onlyConfidential && !m.is_confidential) return false;
       if (!q) return true;
       const h = `${m.title} ${m.description ?? ""} ${m.assignees
@@ -124,7 +187,7 @@ export function MissionsPage({
         .join(" ")}`.toLowerCase();
       return h.includes(q);
     });
-  }, [missions, statusFilter, onlyConfidential, query]);
+  }, [missions, statusFilter, onlyFree, onlyConfidential, query]);
 
   const counts = useMemo(() => {
     const c = { open: 0, in_progress: 0, completed: 0, failed: 0 };
@@ -141,8 +204,8 @@ export function MissionsPage({
           </h1>
           <p className="text-ink-soft italic mt-1">
             {canViewAll
-              ? "Missions de la Nation — assignations et suivi."
-              : "Les missions qui te sont confiées."}
+              ? "Missions de la Nation — assignations, missions libres et suivi."
+              : "Tes missions en cours et les missions libres disponibles."}
           </p>
         </div>
         {canManage && (
@@ -204,6 +267,19 @@ export function MissionsPage({
           Échouées ({counts.failed})
         </StatusPill>
 
+        <button
+          type="button"
+          onClick={() => setOnlyFree((v) => !v)}
+          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs border transition-colors ${
+            onlyFree
+              ? "bg-teal-700 text-white border-teal-700"
+              : "bg-white/70 text-teal-800 border-teal-300 hover:bg-teal-50"
+          }`}
+        >
+          <Compass className="h-3 w-3" />
+          Missions libres ({freeCount})
+        </button>
+
         {canConfidential && (
           <button
             type="button"
@@ -264,6 +340,11 @@ export function MissionsPage({
                       >
                         Rang min : {minRank.name}
                       </span>
+                      {m.is_free && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-teal-100 text-teal-800 border border-teal-300 font-medium">
+                          <Compass className="h-3 w-3" /> Mission libre
+                        </span>
+                      )}
                       {m.is_custom && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-gold-100 text-gold-800 border border-gold-300">
                           <Sparkles className="h-3 w-3" /> Personnalisée
@@ -365,6 +446,42 @@ export function MissionsPage({
                   )}
                 </div>
 
+                {/* Bouton Prendre / Quitter une mission libre pour les Skyborns */}
+                {m.is_free && (m.status === "open" || m.status === "in_progress") && (
+                  <div className="pt-2 border-t border-sky-200/60 flex items-center justify-between gap-2 flex-wrap">
+                    {m.is_joined ? (
+                      <>
+                        <span className="text-xs font-medium text-emerald-700 inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Tu participes à cette mission
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busyMissionId === m.id}
+                          onClick={() => handleLeave(m)}
+                          className="btn-ghost text-xs py-1"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" /> Quitter
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyMissionId === m.id}
+                        onClick={() => handleJoin(m)}
+                        className="btn-gold text-xs py-1.5"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>
+                          {busyMissionId === m.id
+                            ? "Inscription…"
+                            : "Prendre cette mission"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Actions rapides Haut Conseil */}
                 {canEditThis && (m.status === "open" || m.status === "in_progress") && (
                   <div className="mt-auto pt-2 border-t border-sky-200/60 flex items-center flex-wrap gap-2">
@@ -394,6 +511,23 @@ export function MissionsPage({
                     </button>
                   </div>
                 )}
+
+                {/* Republier une mission libre terminée/échouée (récurrente) */}
+                {canEditThis &&
+                  m.is_free &&
+                  (m.status === "completed" || m.status === "failed") && (
+                    <div className="mt-auto pt-2 border-t border-sky-200/60 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busyMissionId === m.id}
+                        onClick={() => handleRepublish(m)}
+                        className="btn-ghost text-xs py-1"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Republier cette mission libre</span>
+                      </button>
+                    </div>
+                  )}
               </article>
             );
           })}
@@ -409,8 +543,11 @@ export function MissionsPage({
             canConfidential={canConfidential}
             canViewPoints={canViewPoints}
             onClose={() => setEditing(null)}
-            onSaved={async () => {
+            onSaved={async (discordNotified?: boolean) => {
               setEditing(null);
+              if (discordNotified) {
+                showToast("Mission libre publiée et annoncée sur Discord !");
+              }
               await refresh();
             }}
           />
@@ -463,7 +600,7 @@ function MissionFormModal({
   canConfidential: boolean;
   canViewPoints: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (discordNotified?: boolean) => void;
 }) {
   const [title, setTitle] = useState(mission?.title ?? "");
   const [description, setDescription] = useState(mission?.description ?? "");
@@ -481,6 +618,7 @@ function MissionFormModal({
     mission?.due_at ? dateInputValue(mission.due_at) : "",
   );
   const [isCustom, setIsCustom] = useState(mission?.is_custom ?? false);
+  const [isFree, setIsFree] = useState(mission?.is_free ?? false);
   const [isConfidential, setIsConfidential] = useState(
     mission?.is_confidential ?? false,
   );
@@ -522,6 +660,7 @@ function MissionFormModal({
       status,
       due_at: dueDate ? parseDateInput(dueDate) : null,
       is_custom: isCustom,
+      is_free: isConfidential ? false : isFree,
       is_confidential: canConfidential ? isConfidential : undefined,
       assignee_ids: [...assigneeIds],
     };
@@ -535,7 +674,7 @@ function MissionFormModal({
       setSaving(false);
       return;
     }
-    onSaved();
+    onSaved("discord_notified" in res ? Boolean(res.discord_notified) : false);
   }
 
   return (
@@ -657,6 +796,21 @@ function MissionFormModal({
           </div>
 
           <div className="flex flex-wrap gap-4 pt-1">
+            <label className="inline-flex items-center gap-2 text-sm cursor-pointer font-medium text-sky-900">
+              <input
+                type="checkbox"
+                checked={isFree}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIsFree(checked);
+                  if (checked) setIsConfidential(false);
+                }}
+                className="accent-teal-600 h-4 w-4"
+              />
+              <Compass className="h-3.5 w-3.5 text-sky-700" />
+              <span>Mission libre (ouverte aux Skyborns + annonce Discord)</span>
+            </label>
+
             <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
               <input
                 type="checkbox"
@@ -672,7 +826,11 @@ function MissionFormModal({
                 <input
                   type="checkbox"
                   checked={isConfidential}
-                  onChange={(e) => setIsConfidential(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsConfidential(checked);
+                    if (checked) setIsFree(false);
+                  }}
                   className="accent-purple-600 h-4 w-4"
                 />
                 <Lock className="h-3.5 w-3.5 text-purple-700" />

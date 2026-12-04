@@ -994,12 +994,196 @@ async function creditMissionPoints(
   }
 }
 
+/* ===== Helper Webhook Discord pour missions libres ===== */
+
+async function getSetting(env: Env, key: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
+    .bind(key)
+    .first<{ value: string }>();
+  return row?.value ?? null;
+}
+
+async function setSetting(env: Env, key: string, value: string | null) {
+  if (!value || !value.trim()) {
+    await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
+    return;
+  }
+  await env.DB.prepare(
+    `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  )
+    .bind(key, value.trim(), Date.now())
+    .run();
+}
+
+async function sendFreeMissionDiscordWebhook(
+  env: Env,
+  mission: {
+    title: string;
+    description: string | null;
+    min_rank_name: string;
+    money_reward: number;
+    due_at: number | null;
+  },
+  originUrl: string,
+): Promise<boolean> {
+  const webhookUrl = await getSetting(env, "discord_webhook_missions");
+  if (!webhookUrl) return false;
+  const ping = await getSetting(env, "discord_webhook_missions_ping");
+
+  const fields: Array<{ name: string; value: string; inline?: boolean }> = [
+    { name: "Rang minimum", value: mission.min_rank_name, inline: true },
+  ];
+  if (mission.money_reward > 0) {
+    fields.push({
+      name: "Récompense",
+      value: `${new Intl.NumberFormat("fr-FR").format(mission.money_reward)} Couronnes`,
+      inline: true,
+    });
+  }
+  if (mission.due_at) {
+    const d = new Date(mission.due_at);
+    fields.push({
+      name: "Échéance",
+      value: d.toLocaleDateString("fr-FR", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }),
+      inline: true,
+    });
+  }
+
+  const embed = {
+    title: `📜 Nouvelle mission libre : ${mission.title}`,
+    description:
+      mission.description?.slice(0, 1800) ||
+      "Une nouvelle mission libre est disponible sur le portail.",
+    color: 0x14b8a6, // Turquoise Skylis
+    fields,
+    url: originUrl,
+    footer: {
+      text: "Skylis — Portail des Skyborns · Connecte-toi pour prendre cette mission",
+    },
+    timestamp: new Date().toISOString(),
+  };
+
+  try {
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "Skylis · Tableau des Missions",
+        content: ping ? ping : undefined,
+        embeds: [embed],
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function handleMissions(
   request: Request,
   env: Env,
   parts: string[],
 ): Promise<Response> {
-  // GET /api/missions — accessible à tous les membres connectés (filtré selon rôle & confidentialité)
+  // POST /api/missions/:id/join — un Skyborn prend une mission libre
+  if (parts[2] && parts[3] === "join" && request.method === "POST") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const id = decodeURIComponent(parts[2]);
+
+    const [ranks, citizen, mission] = await Promise.all([
+      loadRanks(env),
+      env.DB.prepare(
+        "SELECT id, name, rank_id FROM citizens WHERE discord_id = ? LIMIT 1",
+      )
+        .bind(user.discord_id)
+        .first<{ id: string; name: string; rank_id: string | null }>(),
+      env.DB.prepare(
+        "SELECT id, is_free, is_confidential, status, min_rank FROM missions WHERE id = ?",
+      )
+        .bind(id)
+        .first<{
+          id: string;
+          is_free: number;
+          is_confidential: number;
+          status: string;
+          min_rank: string;
+        }>(),
+    ]);
+
+    if (!citizen) {
+      return json(
+        { error: "Ton compte Discord n'est pas encore associé à une fiche Skyborn." },
+        400,
+      );
+    }
+    if (!mission) return json({ error: "Mission inconnue" }, 404);
+    if (mission.is_free !== 1 || mission.is_confidential === 1) {
+      return json({ error: "Cette mission n'est pas en accès libre." }, 403);
+    }
+    if (mission.status !== "open" && mission.status !== "in_progress") {
+      return json({ error: "Cette mission n'est plus ouverte." }, 400);
+    }
+
+    const myRankIdx = ranks.findIndex(
+      (r) => r.id === normalizeRankId(ranks, citizen.rank_id),
+    );
+    const minRankIdx = ranks.findIndex(
+      (r) => r.id === normalizeRankId(ranks, mission.min_rank),
+    );
+    if (minRankIdx >= 0 && myRankIdx >= 0 && myRankIdx < minRankIdx) {
+      const reqName = ranks[minRankIdx]?.name ?? "supérieur";
+      return json(
+        { error: `Rang minimum requis pour cette mission : ${reqName}.` },
+        403,
+      );
+    }
+
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO mission_assignments (mission_id, citizen_id, assigned_at) VALUES (?, ?, ?)",
+    )
+      .bind(id, citizen.id, Date.now())
+      .run();
+
+    return json({ ok: true });
+  }
+
+  // POST /api/missions/:id/leave — un Skyborn quitte une mission libre (si non terminée)
+  if (parts[2] && parts[3] === "leave" && request.method === "POST") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const id = decodeURIComponent(parts[2]);
+
+    const [citizen, mission] = await Promise.all([
+      env.DB.prepare("SELECT id FROM citizens WHERE discord_id = ? LIMIT 1")
+        .bind(user.discord_id)
+        .first<{ id: string }>(),
+      env.DB.prepare("SELECT id, is_free, status FROM missions WHERE id = ?")
+        .bind(id)
+        .first<{ id: string; is_free: number; status: string }>(),
+    ]);
+    if (!citizen) return json({ error: "Aucune fiche Skyborn liée." }, 400);
+    if (!mission) return json({ error: "Mission inconnue" }, 404);
+    if (mission.is_free !== 1) {
+      return json({ error: "Tu ne peux pas quitter une mission assignée." }, 403);
+    }
+    if (mission.status === "completed") {
+      return json({ error: "Cette mission est déjà terminée." }, 400);
+    }
+
+    await env.DB.prepare(
+      "DELETE FROM mission_assignments WHERE mission_id = ? AND citizen_id = ?",
+    )
+      .bind(id, citizen.id)
+      .run();
+    return json({ ok: true });
+  }
+
+  // GET /api/missions — accessible à tous les membres validés (filtré selon rôle, confidentialité & missions libres)
   if (!parts[2] && request.method === "GET") {
     const user = await getSessionUser(env, request);
     if (!user) return json({ error: "Non connecté" }, 401);
@@ -1025,7 +1209,7 @@ async function handleMissions(
       loadRanks(env),
       env.DB.prepare(
         `SELECT id, title, description, points_reward, money_reward, min_rank,
-                is_custom, is_confidential, status, due_at, created_by,
+                is_custom, is_free, is_confidential, status, due_at, created_by,
                 created_at, completed_at, points_credited
            FROM missions
           ORDER BY
@@ -1044,6 +1228,7 @@ async function handleMissions(
         money_reward: number;
         min_rank: string;
         is_custom: number;
+        is_free: number;
         is_confidential: number;
         status: string;
         due_at: number | null;
@@ -1082,28 +1267,39 @@ async function handleMissions(
       const isAssignedToMe = assignees.some((a) => myCitizenIds.has(a.id));
 
       if (canViewAll) {
-        // Voit toutes les missions sauf les confidentielles sans missions.confidential
-        // (sauf si lui-même y est assigné)
         if (m.is_confidential === 1 && !canConfidential && !isAssignedToMe) {
           return false;
         }
         return true;
       }
 
-      // Membre classique : voit uniquement ses propres missions
-      return isAssignedToMe;
+      // Membre classique : voit ses propres missions + les missions libres actives (non confidentielles)
+      if (isAssignedToMe) return true;
+      if (
+        m.is_free === 1 &&
+        m.is_confidential === 0 &&
+        (m.status === "open" || m.status === "in_progress")
+      ) {
+        return true;
+      }
+      return false;
     });
 
     return json(
-      visible.map((m) => ({
-        ...m,
-        min_rank: normalizeRankId(ranks, m.min_rank),
-        is_custom: m.is_custom === 1,
-        is_confidential: m.is_confidential === 1,
-        points_credited: m.points_credited === 1,
-        points_reward: canViewPoints ? m.points_reward : null,
-        assignees: assigneesByMission[m.id] ?? [],
-      })),
+      visible.map((m) => {
+        const assignees = assigneesByMission[m.id] ?? [];
+        return {
+          ...m,
+          min_rank: normalizeRankId(ranks, m.min_rank),
+          is_custom: m.is_custom === 1,
+          is_free: m.is_free === 1,
+          is_confidential: m.is_confidential === 1,
+          points_credited: m.points_credited === 1,
+          points_reward: canViewPoints ? m.points_reward : null,
+          is_joined: assignees.some((a) => myCitizenIds.has(a.id)),
+          assignees,
+        };
+      }),
     );
   }
 
@@ -1132,6 +1328,7 @@ async function handleMissions(
     const moneyReward = Math.max(0, num(body.money_reward) ?? 0);
     const minRank = normalizeRankId(ranks, body.min_rank);
     const isCustom = body.is_custom ? 1 : 0;
+    const isFree = body.is_free && isConfidential === 0 ? 1 : 0;
     const dueAt = num(body.due_at);
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -1139,8 +1336,8 @@ async function handleMissions(
     await env.DB.prepare(
       `INSERT INTO missions
          (id, title, description, points_reward, money_reward, min_rank,
-          is_custom, is_confidential, status, due_at, created_by, created_at, completed_at, points_credited)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+          is_custom, is_free, is_confidential, status, due_at, created_by, created_at, completed_at, points_credited)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
     )
       .bind(
         id,
@@ -1150,6 +1347,7 @@ async function handleMissions(
         moneyReward,
         minRank,
         isCustom,
+        isFree,
         isConfidential,
         status,
         dueAt,
@@ -1179,18 +1377,39 @@ async function handleMissions(
         .run();
     }
 
-    return json({ id });
+    // Notification Discord automatique pour les missions libres publiées
+    let discordNotified = false;
+    if (
+      isFree === 1 &&
+      isConfidential === 0 &&
+      (status === "open" || status === "in_progress")
+    ) {
+      const minRankName = ranks.find((r) => r.id === minRank)?.name ?? "Citoyen";
+      discordNotified = await sendFreeMissionDiscordWebhook(
+        env,
+        {
+          title,
+          description: str(body.description),
+          min_rank_name: minRankName,
+          money_reward: moneyReward,
+          due_at: dueAt,
+        },
+        new URL(request.url).origin,
+      );
+    }
+
+    return json({ id, discord_notified: discordNotified });
   }
 
   // PATCH /api/missions/:id — éditer / changer le statut (Haut Conseil)
-  if (parts[2] && request.method === "PATCH") {
+  if (parts[2] && !parts[3] && request.method === "PATCH") {
     const guard = await requirePermission(env, request, "missions.manage");
     if (guard instanceof Response) return guard;
     const id = decodeURIComponent(parts[2]);
 
     const existing = await env.DB.prepare(
       `SELECT id, title, description, points_reward, money_reward, min_rank,
-              is_custom, is_confidential, status, due_at, completed_at, points_credited
+              is_custom, is_free, is_confidential, status, due_at, completed_at, points_credited
          FROM missions
         WHERE id = ?`,
     )
@@ -1203,6 +1422,7 @@ async function handleMissions(
         money_reward: number;
         min_rank: string;
         is_custom: number;
+        is_free: number;
         is_confidential: number;
         status: string;
         due_at: number | null;
@@ -1247,6 +1467,14 @@ async function handleMissions(
         : existing.min_rank;
     const nextCustom =
       body.is_custom !== undefined ? (body.is_custom ? 1 : 0) : existing.is_custom;
+    const nextFree =
+      nextConfidential === 1
+        ? 0
+        : body.is_free !== undefined
+          ? body.is_free
+            ? 1
+            : 0
+          : existing.is_free;
     const nextDue =
       body.due_at !== undefined ? num(body.due_at) : existing.due_at;
     const rawStatus = str(body.status);
@@ -1269,6 +1497,7 @@ async function handleMissions(
               money_reward    = ?,
               min_rank        = ?,
               is_custom       = ?,
+              is_free         = ?,
               is_confidential = ?,
               status          = ?,
               due_at          = ?,
@@ -1282,6 +1511,7 @@ async function handleMissions(
         nextMoney,
         nextMinRank,
         nextCustom,
+        nextFree,
         nextConfidential,
         nextStatus,
         nextDue,
@@ -2547,6 +2777,68 @@ async function handleAdmin(
   if (guard instanceof Response) return guard;
   const { user, isSuper } = guard;
 
+  // --- Discord Webhooks ---
+  if (parts[2] === "discord") {
+    if (!parts[3] && request.method === "GET") {
+      const [url, ping] = await Promise.all([
+        getSetting(env, "discord_webhook_missions"),
+        getSetting(env, "discord_webhook_missions_ping"),
+      ]);
+      return json({
+        missions_configured: Boolean(url),
+        missions_hint: url ? `…${url.slice(-10)}` : null,
+        missions_ping: ping ?? "",
+      });
+    }
+
+    if (!parts[3] && request.method === "PUT") {
+      const body = await readJsonBody(request);
+      if (body.missions_webhook_url !== undefined) {
+        const raw = str(body.missions_webhook_url);
+        if (
+          raw &&
+          !raw.startsWith("https://discord.com/api/webhooks/") &&
+          !raw.startsWith("https://discordapp.com/api/webhooks/")
+        ) {
+          return json(
+            {
+              error:
+                "URL invalide — elle doit commencer par https://discord.com/api/webhooks/",
+            },
+            400,
+          );
+        }
+        await setSetting(env, "discord_webhook_missions", raw);
+      }
+      if (body.missions_ping !== undefined) {
+        await setSetting(env, "discord_webhook_missions_ping", str(body.missions_ping));
+      }
+      return json({ ok: true });
+    }
+
+    if (parts[3] === "test" && request.method === "POST") {
+      const ok = await sendFreeMissionDiscordWebhook(
+        env,
+        {
+          title: "Test de connexion Discord",
+          description:
+            "Le salon des missions est bien relié au Portail des Skyborns ! Les prochaines missions libres seront publiées ici automatiquement.",
+          min_rank_name: "Citoyen",
+          money_reward: 0,
+          due_at: null,
+        },
+        new URL(request.url).origin,
+      );
+      if (!ok) {
+        return json(
+          { error: "Échec de l'envoi — vérifie l'URL du webhook Discord." },
+          400,
+        );
+      }
+      return json({ ok: true });
+    }
+  }
+
   // --- Rôles ---
   if (parts[2] === "roles") {
     if (!parts[3] && request.method === "GET") {
@@ -2826,6 +3118,7 @@ async function ensureSchema(env: Env) {
        money_reward INTEGER NOT NULL DEFAULT 0,
        min_rank TEXT NOT NULL DEFAULT 'citoyen',
        is_custom INTEGER NOT NULL DEFAULT 0,
+       is_free INTEGER NOT NULL DEFAULT 0,
        is_confidential INTEGER NOT NULL DEFAULT 0,
        status TEXT NOT NULL DEFAULT 'open',
        due_at INTEGER, created_by TEXT NOT NULL,
@@ -2877,6 +3170,9 @@ async function ensureSchema(env: Env) {
        amount INTEGER NOT NULL, occurred_at INTEGER NOT NULL,
        description TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL
      )`,
+    `CREATE TABLE IF NOT EXISTS settings (
+       key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
+     )`,
   ];
   for (const s of stmts) await env.DB.prepare(s).run();
 
@@ -2886,6 +3182,7 @@ async function ensureSchema(env: Env) {
     "ALTER TABLE citizens ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE notes ADD COLUMN pos_x REAL",
     "ALTER TABLE notes ADD COLUMN pos_y REAL",
+    "ALTER TABLE missions ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0",
   ];
   for (const a of alters) {
     try {

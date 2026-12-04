@@ -1,27 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
+  CheckCircle2,
   Pencil,
   Plus,
+  Send,
   ShieldCheck,
   Trash2,
   Users as UsersIcon,
+  Webhook,
   X,
 } from "lucide-react";
 import {
   createRole,
   deleteRole,
   deleteUser,
+  fetchDiscordSettings,
   fetchRoles,
   fetchUsers,
+  saveDiscordSettings,
   setUserRoles,
+  testDiscordWebhook,
   updateRole,
 } from "@/lib/api";
 import { PERMISSION_GROUPS, PERMISSION_LABELS } from "@/lib/config";
-import type { AdminUser, Role } from "@/types";
+import type { AdminUser, DiscordWebhookSettings, Role } from "@/types";
 import { InlineConfirmButton } from "./InlineConfirmButton";
 
-type Tab = "roles" | "users";
+type Tab = "roles" | "users" | "discord";
 
 interface Props {
   onClose: () => void;
@@ -80,11 +86,15 @@ export function AdminPanel({ onClose, currentUserId }: Props) {
           <TabButton active={tab === "users"} onClick={() => setTab("users")}>
             <UsersIcon className="h-4 w-4" /> Utilisateurs
           </TabButton>
+          <TabButton active={tab === "discord"} onClick={() => setTab("discord")}>
+            <Webhook className="h-4 w-4" /> Discord
+          </TabButton>
         </nav>
 
         <div className="flex-1 min-h-0 overflow-auto p-6 fancy-scroll">
           {tab === "roles" && <RolesTab />}
           {tab === "users" && <UsersTab currentUserId={currentUserId} />}
+          {tab === "discord" && <DiscordTab />}
         </div>
       </motion.div>
     </motion.div>
@@ -488,6 +498,178 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/* ====================== DISCORD WEBHOOKS ====================== */
+
+function DiscordTab() {
+  const [settings, setSettings] = useState<DiscordWebhookSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [ping, setPing] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    tone: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  async function refresh() {
+    setLoading(true);
+    const s = await fetchDiscordSettings();
+    setSettings(s);
+    setPing(s?.missions_ping ?? "");
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+    const payload: { missions_webhook_url?: string; missions_ping?: string } = {
+      missions_ping: ping.trim(),
+    };
+    if (webhookUrl.trim()) {
+      payload.missions_webhook_url = webhookUrl.trim();
+    }
+    const res = await saveDiscordSettings(payload);
+    setSaving(false);
+    if ("error" in res) {
+      setFeedback({ tone: "err", text: res.error });
+      return;
+    }
+    setWebhookUrl("");
+    setFeedback({ tone: "ok", text: "Configuration Discord enregistrée." });
+    await refresh();
+  }
+
+  async function handleClear() {
+    setSaving(true);
+    setFeedback(null);
+    await saveDiscordSettings({ missions_webhook_url: "" });
+    setSaving(false);
+    setFeedback({ tone: "ok", text: "Webhook supprimé." });
+    await refresh();
+  }
+
+  async function handleTest() {
+    setTesting(true);
+    setFeedback(null);
+    const res = await testDiscordWebhook();
+    setTesting(false);
+    if ("error" in res) {
+      setFeedback({ tone: "err", text: res.error });
+      return;
+    }
+    setFeedback({
+      tone: "ok",
+      text: "Message de test envoyé sur le salon Discord !",
+    });
+  }
+
+  if (loading) {
+    return <div className="text-center text-ink-soft py-6">Chargement…</div>;
+  }
+
+  return (
+    <div className="space-y-4 max-w-2xl">
+      <p className="text-sm text-ink-soft">
+        Configure le webhook Discord du salon des missions : chaque nouvelle{" "}
+        <strong className="text-ink">mission libre</strong> publiée sera
+        annoncée automatiquement dans ce salon.
+      </p>
+
+      <form onSubmit={handleSave} className="card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="font-display text-base text-sky-gradient tracking-wider">
+            Salon des Missions Libres
+          </div>
+          {settings?.missions_configured ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 border border-emerald-300 font-medium">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Connecté ({settings.missions_hint})
+            </span>
+          ) : (
+            <span className="text-xs italic text-ink-soft">Non configuré</span>
+          )}
+        </div>
+
+        <div>
+          <label className="label">
+            URL du Webhook Discord{" "}
+            {settings?.missions_configured ? "(laisser vide pour conserver)" : "*"}
+          </label>
+          <input
+            type="password"
+            className="input"
+            value={webhookUrl}
+            onChange={(e) => setWebhookUrl(e.target.value)}
+            placeholder="https://discord.com/api/webhooks/…"
+          />
+          <p className="text-xs text-ink-soft mt-1 italic">
+            L'URL est stockée uniquement en base D1 et n'est jamais exposée aux
+            joueurs.
+          </p>
+        </div>
+
+        <div>
+          <label className="label">Mention / Ping optionnel</label>
+          <input
+            type="text"
+            className="input"
+            value={ping}
+            onChange={(e) => setPing(e.target.value)}
+            placeholder="Ex: <@&123456789012345678> ou @here (optionnel)"
+          />
+        </div>
+
+        {feedback && (
+          <div
+            className={`text-sm rounded-lg p-2.5 border ${
+              feedback.tone === "ok"
+                ? "bg-emerald-50 text-emerald-900 border-emerald-300"
+                : "bg-red-50 text-red-700 border-red-200"
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+          <div className="flex items-center gap-2">
+            {settings?.missions_configured && (
+              <>
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={handleTest}
+                  className="btn-ghost text-xs"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{testing ? "Envoi…" : "Tester le salon"}</span>
+                </button>
+                <InlineConfirmButton
+                  onConfirm={handleClear}
+                  className="btn-danger text-xs"
+                  confirmText="Retirer ?"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Retirer</span>
+                </InlineConfirmButton>
+              </>
+            )}
+          </div>
+          <button type="submit" disabled={saving} className="btn-primary text-sm">
+            {saving ? "Enregistrement…" : "Enregistrer"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
