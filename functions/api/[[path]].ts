@@ -1925,7 +1925,14 @@ async function handleDonations(
     const rows = await env.DB.prepare(
       `SELECT d.id, d.citizen_id, d.citizen_label, d.amount, d.occurred_at,
               d.description, d.created_by, d.created_at, d.in_vault,
-              c.name AS citizen_name, c.title AS citizen_title
+              c.name AS citizen_name,
+              COALESCE(
+                (SELECT GROUP_CONCAT(r.name, ' · ')
+                   FROM user_roles ur
+                   JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id = c.discord_id AND r.is_super = 0),
+                c.title
+              ) AS citizen_title
          FROM donations d
          LEFT JOIN citizens c ON c.id = d.citizen_id
         ORDER BY d.occurred_at DESC, d.created_at DESC`,
@@ -2451,7 +2458,13 @@ async function handleStats(
       `SELECT
           d.citizen_id,
           COALESCE(c.name, d.citizen_label) AS display_name,
-          c.title AS title,
+          COALESCE(
+            (SELECT GROUP_CONCAT(r.name, ' · ')
+               FROM user_roles ur
+               JOIN roles r ON r.id = ur.role_id
+              WHERE ur.user_id = c.discord_id AND r.is_super = 0),
+            c.title
+          ) AS title,
           d.citizen_label AS label,
           SUM(d.amount) AS total,
           COUNT(*) AS n,
