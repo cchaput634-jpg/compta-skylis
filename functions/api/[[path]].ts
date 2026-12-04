@@ -1036,39 +1036,53 @@ async function sendFreeMissionDiscordWebhook(
   if (!webhookUrl) return false;
   const ping = await getSetting(env, "discord_webhook_missions_ping");
 
+  const siteUrl = originUrl.replace(/\/$/, "");
+  const logoUrl = `${siteUrl}/logo.png`;
+
   const fields: Array<{ name: string; value: string; inline?: boolean }> = [
-    { name: "Rang minimum", value: mission.min_rank_name, inline: true },
+    { name: "🏅 Rang minimum", value: `**${mission.min_rank_name}**`, inline: true },
   ];
   if (mission.money_reward > 0) {
     fields.push({
-      name: "Récompense",
-      value: `${new Intl.NumberFormat("fr-FR").format(mission.money_reward)} Couronnes`,
+      name: "⚜️ Récompense",
+      value: `**${new Intl.NumberFormat("fr-FR").format(mission.money_reward)} Couronnes**`,
       inline: true,
     });
   }
   if (mission.due_at) {
-    const d = new Date(mission.due_at);
+    const unix = Math.floor(mission.due_at / 1000);
     fields.push({
-      name: "Échéance",
-      value: d.toLocaleDateString("fr-FR", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      }),
+      name: "⏳ Échéance",
+      value: `<t:${unix}:D> (<t:${unix}:R>)`,
       inline: true,
     });
   }
 
+  const rawDesc =
+    mission.description?.trim().slice(0, 1600) ||
+    "Une nouvelle mission libre vient d'être affichée sur le tableau de la Nation.";
+  const quotedDesc = rawDesc
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+
   const embed = {
-    title: `📜 Nouvelle mission libre : ${mission.title}`,
-    description:
-      mission.description?.slice(0, 1800) ||
-      "Une nouvelle mission libre est disponible sur le portail.",
-    color: 0x14b8a6, // Turquoise Skylis
+    author: {
+      name: "✦ SKYLIS · NATION DU VENT",
+      url: siteUrl,
+      icon_url: logoUrl,
+    },
+    title: `📜 ${mission.title}`,
+    url: siteUrl,
+    description: `${quotedDesc}\n\n[🌬️ **Ouvrir le Portail des Skyborns pour prendre la mission →**](${siteUrl})`,
+    color: 0x2dd4bf, // Turquoise lumineux Skylis
+    thumbnail: {
+      url: logoUrl,
+    },
     fields,
-    url: originUrl,
     footer: {
-      text: "Skylis — Portail des Skyborns · Connecte-toi pour prendre cette mission",
+      text: "Portail des Skyborns · Mission libre ouverte à tous les membres éligibles",
+      icon_url: logoUrl,
     },
     timestamp: new Date().toISOString(),
   };
@@ -1079,6 +1093,7 @@ async function sendFreeMissionDiscordWebhook(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         username: "Skylis · Tableau des Missions",
+        avatar_url: logoUrl,
         content: ping ? ping : undefined,
         embeds: [embed],
       }),
