@@ -58,15 +58,17 @@ CREATE TABLE IF NOT EXISTS ranks (
 
 /* ===== Skyborns (Citoyens de Skylis) ===== */
 CREATE TABLE IF NOT EXISTS citizens (
-  id          TEXT PRIMARY KEY,
-  name        TEXT NOT NULL,
-  title       TEXT,                          -- titre secondaire optionnel
-  rank_id     TEXT NOT NULL DEFAULT 'citoyen', -- rang indicatif (citoyen, eveille, aspirant, confirme, herault, eminence)
-  points      INTEGER NOT NULL DEFAULT 0,    -- points accumulés (visibles/gérables par Seraph & Lunio)
-  discord_id  TEXT,                          -- compte Discord lié (rôles admin + accès personnel)
-  notes       TEXT,
-  created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  title        TEXT,                          -- titre secondaire optionnel
+  rank_id      TEXT NOT NULL DEFAULT 'citoyen', -- rang indicatif
+  points       INTEGER NOT NULL DEFAULT 0,    -- points accumulés
+  is_absent    INTEGER NOT NULL DEFAULT 0,    -- 1 = absent
+  absence_note TEXT,                          -- motif / date de retour
+  discord_id   TEXT,                          -- compte Discord lié
+  notes        TEXT,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_citizens_name ON citizens(name);
@@ -223,3 +225,16 @@ CREATE TABLE IF NOT EXISTS settings (
   value      TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+/* ===== Journaux d'activité (Logs) ===== */
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id         TEXT PRIMARY KEY,
+  category   TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  details    TEXT,
+  actor_id   TEXT NOT NULL,
+  actor_name TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);

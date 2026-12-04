@@ -11,6 +11,7 @@ export const CURRENCY_SHORT = "⚜"; // symbole doré compact
 /* Libellé des permissions, pour l'admin et les tooltips. */
 export const PERMISSION_LABELS: Record<string, string> = {
   manage_users: "Gérer utilisateurs & rôles",
+  "logs.view": "Consulter les journaux d'activité (Logs)",
   "citizens.view": "Voir les Skyborns",
   "citizens.edit": "Ajouter / modifier les Skyborns",
   "points.view": "Voir les points & historiques",
@@ -85,6 +86,6 @@ export const PERMISSION_GROUPS: Array<{
   },
   {
     title: "Administration",
-    perms: [{ key: "manage_users" }],
+    perms: [{ key: "manage_users" }, { key: "logs.view" }],
   },
 ];

@@ -35,6 +35,8 @@ export interface Citizen {
   name: string;
   title: string | null;
   rank_id: RankId;
+  is_absent: boolean;
+  absence_note: string | null;
   discord_id: string | null;
   notes: string | null;
   created_at: number;
@@ -144,6 +146,16 @@ export interface NoteItem {
   updated_at: number;
 }
 
+export interface AuditLog {
+  id: string;
+  category: string;
+  action: string;
+  details: string | null;
+  actor_id: string;
+  actor_name: string | null;
+  created_at: number;
+}
+
 export interface Donation {
   id: string;
   citizen_id: string | null;
@@ -223,6 +235,7 @@ export interface Summary {
 /* Permissions utilisées par le front pour afficher/masquer. */
 export type PermissionKey =
   | "manage_users"
+  | "logs.view"
   | "citizens.view"
   | "citizens.edit"
   | "points.view"

@@ -6,6 +6,7 @@ import {
   ArrowUpCircle,
   Award,
   BookOpen,
+  CalendarOff,
   History,
   Minus,
   Pencil,
@@ -13,6 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import {
@@ -76,6 +78,7 @@ export function CitizensPage({
   const [query, setQuery] = useState("");
   const [rankFilter, setRankFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [presenceFilter, setPresenceFilter] = useState<"all" | "active" | "absent">("all");
 
   const showPointsCol = canViewPoints || canEditPoints;
 
@@ -102,29 +105,41 @@ export function CitizensPage({
     await Promise.all([onRanksChanged(), refresh()]);
   }
 
+  async function handleToggleAbsent(c: Citizen) {
+    await updateCitizen(c.id, {
+      is_absent: !c.is_absent,
+      absence_note: !c.is_absent ? c.absence_note : null,
+    });
+    await refresh();
+  }
+
   const counts = useMemo(() => {
     let eligible = 0;
     let demote = 0;
+    let absent = 0;
     for (const c of citizens) {
       if (c.rank_status === "eligible") eligible++;
       if (c.rank_status === "demote") demote++;
+      if (c.is_absent) absent++;
     }
-    return { eligible, demote };
+    return { eligible, demote, absent };
   }, [citizens]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return citizens.filter((c) => {
       if (rankFilter !== "all" && c.rank_id !== rankFilter) return false;
+      if (presenceFilter === "absent" && !c.is_absent) return false;
+      if (presenceFilter === "active" && c.is_absent) return false;
       if (showPointsCol && statusFilter !== "all" && c.rank_status !== statusFilter) {
         return false;
       }
       if (!q) return true;
       const rankName = getRank(ranks, c.rank_id).name;
-      const h = `${c.name} ${rankName} ${c.title ?? ""} ${c.roles.join(" ")} ${c.discord_id ?? ""}`.toLowerCase();
+      const h = `${c.name} ${rankName} ${c.title ?? ""} ${c.roles.join(" ")} ${c.discord_id ?? ""} ${c.absence_note ?? ""}`.toLowerCase();
       return h.includes(q);
     });
-  }, [citizens, ranks, query, rankFilter, statusFilter, showPointsCol]);
+  }, [citizens, ranks, query, rankFilter, presenceFilter, statusFilter, showPointsCol]);
 
   const colCount = 4 + (showPointsCol ? 1 : 0) + (canEdit || showPointsCol ? 1 : 0);
 
@@ -291,6 +306,18 @@ export function CitizensPage({
           ))}
         </select>
 
+        <select
+          className="select max-w-[170px]"
+          value={presenceFilter}
+          onChange={(e) =>
+            setPresenceFilter(e.target.value as "all" | "active" | "absent")
+          }
+        >
+          <option value="all">Tous ({citizens.length})</option>
+          <option value="active">Actifs ({citizens.length - counts.absent})</option>
+          <option value="absent">Absents ({counts.absent})</option>
+        </select>
+
         {showPointsCol && (
           <div className="flex items-center gap-1.5 flex-wrap">
             <FilterPill
@@ -362,9 +389,25 @@ export function CitizensPage({
                       : [];
 
                   return (
-                    <tr key={c.id}>
+                    <tr key={c.id} className={c.is_absent ? "opacity-75" : undefined}>
                       <td>
-                        <div className="font-medium">{c.name}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-medium">{c.name}</span>
+                          {c.is_absent && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-800 border border-amber-300 font-medium"
+                              title={c.absence_note || "Membre absent"}
+                            >
+                              <CalendarOff className="h-3 w-3" />
+                              Absent
+                            </span>
+                          )}
+                        </div>
+                        {c.is_absent && c.absence_note && (
+                          <div className="text-xs text-gold-700 italic max-w-xs truncate">
+                            {c.absence_note}
+                          </div>
+                        )}
                         {c.notes && (
                           <div className="text-xs text-ink-soft max-w-xs truncate">
                             {c.notes}
@@ -472,6 +515,22 @@ export function CitizensPage({
                             )}
                             {canEdit && (
                               <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleAbsent(c)}
+                                  className="btn-ghost"
+                                  title={
+                                    c.is_absent
+                                      ? "Marquer comme revenu"
+                                      : "Marquer comme absent"
+                                  }
+                                >
+                                  {c.is_absent ? (
+                                    <UserCheck className="h-3.5 w-3.5 text-emerald-700" />
+                                  ) : (
+                                    <CalendarOff className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditing(c)}
@@ -1148,6 +1207,8 @@ function CitizenFormModal({
   const [selectedRoleIds, setSelectedRoleIds] = useState<Set<string>>(
     new Set(citizen?.role_ids ?? []),
   );
+  const [isAbsent, setIsAbsent] = useState(citizen?.is_absent ?? false);
+  const [absenceNote, setAbsenceNote] = useState(citizen?.absence_note ?? "");
   const [notes, setNotes] = useState(citizen?.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1191,6 +1252,8 @@ function CitizenFormModal({
     const payload = {
       name: name.trim(),
       rank_id: rankId,
+      is_absent: isAbsent,
+      absence_note: isAbsent ? absenceNote.trim() || undefined : undefined,
       title: trimmedDiscord ? undefined : title.trim() || undefined,
       discord_id: trimmedDiscord,
       role_ids:
@@ -1344,6 +1407,26 @@ function CitizenFormModal({
                   connexion.
                 </p>
               </>
+            )}
+          </div>
+          <div className="p-3 rounded-xl bg-white/60 border border-sky-200/80 space-y-2">
+            <label className="inline-flex items-center gap-2 text-sm cursor-pointer font-medium">
+              <input
+                type="checkbox"
+                checked={isAbsent}
+                onChange={(e) => setIsAbsent(e.target.checked)}
+                className="accent-amber-600 h-4 w-4"
+              />
+              <CalendarOff className="h-3.5 w-3.5 text-gold-700" />
+              <span>Marquer comme absent</span>
+            </label>
+            {isAbsent && (
+              <input
+                className="input text-sm"
+                value={absenceNote}
+                onChange={(e) => setAbsenceNote(e.target.value)}
+                placeholder="Motif ou date de retour prévue (optionnel)…"
+              />
             )}
           </div>
           <div>

@@ -10,6 +10,7 @@ export interface PermsEnv {
 
 export const PERMISSIONS = [
   "manage_users",
+  "logs.view",
   "citizens.view",
   "citizens.edit",
   "points.view",

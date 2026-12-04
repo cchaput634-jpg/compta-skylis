@@ -4,6 +4,7 @@
 
 import type {
   AdminUser,
+  AuditLog,
   Citizen,
   CitizenPointsResponse,
   DiscordWebhookSettings,
@@ -198,6 +199,8 @@ export async function createCitizen(data: {
   name: string;
   title?: string;
   rank_id?: RankId;
+  is_absent?: boolean;
+  absence_note?: string;
   discord_id?: string;
   role_ids?: string[];
   notes?: string;
@@ -216,6 +219,8 @@ export async function updateCitizen(
     name?: string;
     title?: string;
     rank_id?: RankId;
+    is_absent?: boolean;
+    absence_note?: string | null;
     discord_id?: string;
     role_ids?: string[];
     notes?: string;
@@ -587,6 +592,12 @@ export async function deleteExpense(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/expenses/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/* ===== Logs d'activité ===== */
+
+export async function fetchLogs(limit = 150): Promise<AuditLog[]> {
+  return (await apiJson<AuditLog[]>(`/api/logs?limit=${limit}`)) ?? [];
 }
 
 /* ===== Admin : Discord Webhooks ===== */

@@ -72,6 +72,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "missions") return handleMissions(request, env, parts);
   if (section === "reports") return handleReports(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
+  if (section === "logs") return handleLogs(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
   if (section === "expenses") return handleExpenses(request, env, parts);
@@ -81,6 +82,65 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "admin") return handleAdmin(request, env, parts);
 
   return json({ error: "Route inconnue" }, 404);
+}
+
+async function logAction(
+  env: Env,
+  actor: { discord_id: string; username: string },
+  category: string,
+  action: string,
+  details?: string | null,
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO audit_logs (id, category, action, details, actor_id, actor_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        category,
+        action,
+        details ?? null,
+        actor.discord_id,
+        actor.username,
+        Date.now(),
+      )
+      .run();
+  } catch {
+    // ne bloque jamais une action métier si le log échoue
+  }
+}
+
+async function handleLogs(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  if (parts[2] || request.method !== "GET") {
+    return json({ error: "Route inconnue" }, 404);
+  }
+  const guard = await requirePermission(env, request, "logs.view");
+  if (guard instanceof Response) return guard;
+
+  const url = new URL(request.url);
+  const limit = Math.min(
+    300,
+    Math.max(10, parseInt(url.searchParams.get("limit") ?? "150", 10) || 150),
+  );
+
+  const rows = await env.DB.prepare(
+    `SELECT l.id, l.category, l.action, l.details, l.actor_id,
+            COALESCE(c.name, l.actor_name) AS actor_name,
+            l.created_at
+       FROM audit_logs l
+       LEFT JOIN citizens c ON c.discord_id = l.actor_id
+      ORDER BY l.created_at DESC
+      LIMIT ?`,
+  )
+    .bind(limit)
+    .all();
+
+  return json(rows.results ?? []);
 }
 
 /* =========================================================
@@ -531,7 +591,8 @@ async function handleCitizens(
     const [ranks, rows, roleRows, missionRows] = await Promise.all([
       loadRanks(env),
       env.DB.prepare(
-        `SELECT id, name, title, rank_id, points, discord_id, notes, created_at, updated_at
+        `SELECT id, name, title, rank_id, points, is_absent, absence_note,
+                discord_id, notes, created_at, updated_at
            FROM citizens
           ORDER BY name COLLATE NOCASE`,
       ).all<{
@@ -540,6 +601,8 @@ async function handleCitizens(
         title: string | null;
         rank_id: string | null;
         points: number | null;
+        is_absent: number | null;
+        absence_note: string | null;
         discord_id: string | null;
         notes: string | null;
         created_at: number;
@@ -583,6 +646,8 @@ async function handleCitizens(
           name: c.name,
           title: c.title,
           rank_id: rankId,
+          is_absent: (c.is_absent ?? 0) === 1,
+          absence_note: c.absence_note ?? null,
           discord_id: c.discord_id,
           notes: c.notes,
           created_at: c.created_at,
@@ -609,15 +674,20 @@ async function handleCitizens(
     const now = Date.now();
     const rankId = normalizeRankId(ranks, body.rank_id);
     const discordId = str(body.discord_id);
+    const isAbsent = body.is_absent ? 1 : 0;
+    const absenceNote = isAbsent ? str(body.absence_note) : null;
     await env.DB.prepare(
-      `INSERT INTO citizens (id, name, title, rank_id, points, discord_id, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+      `INSERT INTO citizens
+         (id, name, title, rank_id, points, is_absent, absence_note, discord_id, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
         name,
         discordId ? null : str(body.title),
         rankId,
+        isAbsent,
+        absenceNote,
         discordId,
         str(body.notes),
         now,
@@ -633,6 +703,7 @@ async function handleCitizens(
     ) {
       await syncNonSuperUserRoles(env, discordId, body.role_ids as unknown[]);
     }
+    await logAction(env, guard.user, "members", "Skyborn ajouté", name);
     return json({ id });
   }
 
@@ -683,10 +754,10 @@ async function handleCitizens(
     if (guard instanceof Response) return guard;
     const id = decodeURIComponent(parts[2]);
     const citizen = await env.DB.prepare(
-      "SELECT id, rank_id, points FROM citizens WHERE id = ?",
+      "SELECT id, name, rank_id, points FROM citizens WHERE id = ?",
     )
       .bind(id)
-      .first<{ id: string; rank_id: string | null; points: number | null }>();
+      .first<{ id: string; name: string; rank_id: string | null; points: number | null }>();
     if (!citizen) return json({ error: "Skyborn inconnu" }, 404);
 
     const body = await readJsonBody(request);
@@ -745,6 +816,13 @@ async function handleCitizens(
 
     const ranks = await loadRanks(env);
     const rankId = normalizeRankId(ranks, citizen.rank_id);
+    await logAction(
+      env,
+      guard.user,
+      "points",
+      `Points ${delta >= 0 ? `+${delta}` : delta}`,
+      `${citizen.name} (${newPoints} pts) — ${reason}`,
+    );
     return json({
       points: newPoints,
       delta,
@@ -766,44 +844,95 @@ async function handleCitizens(
     if (guard instanceof Response) return guard;
 
     const existing = await env.DB.prepare(
-      "SELECT id, rank_id FROM citizens WHERE id = ?",
+      "SELECT id, name, rank_id, is_absent, absence_note FROM citizens WHERE id = ?",
     )
       .bind(id)
-      .first<{ id: string; rank_id: string | null }>();
+      .first<{
+        id: string;
+        name: string;
+        rank_id: string | null;
+        is_absent: number | null;
+        absence_note: string | null;
+      }>();
     if (!existing) return json({ error: "Skyborn inconnu" }, 404);
 
     const ranks = await loadRanks(env);
     const now = Date.now();
     if (isRankOnly) {
       const rankId = normalizeRankId(ranks, body.rank_id);
+      const rankName = ranks.find((r) => r.id === rankId)?.name ?? rankId;
       await env.DB.prepare(
         "UPDATE citizens SET rank_id = ?, updated_at = ? WHERE id = ?",
       )
         .bind(rankId, now, id)
         .run();
+      await logAction(
+        env,
+        guard.user,
+        "points",
+        "Rang modifié",
+        `${existing.name} → ${rankName}`,
+      );
       return json({ ok: true, rank_id: rankId });
+    }
+
+    // Toggle rapide absence
+    const isAbsenceOnly =
+      keys.length > 0 &&
+      keys.every((k) => k === "is_absent" || k === "absence_note");
+    if (isAbsenceOnly) {
+      const nextAbsent = body.is_absent ? 1 : 0;
+      const nextNote = nextAbsent ? str(body.absence_note) : null;
+      await env.DB.prepare(
+        "UPDATE citizens SET is_absent = ?, absence_note = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(nextAbsent, nextNote, now, id)
+        .run();
+      await logAction(
+        env,
+        guard.user,
+        "members",
+        nextAbsent ? "Marqué absent" : "Retour d'absence",
+        nextNote ? `${existing.name} (${nextNote})` : existing.name,
+      );
+      return json({ ok: true });
     }
 
     const rankId =
       body.rank_id !== undefined
         ? normalizeRankId(ranks, body.rank_id)
         : normalizeRankId(ranks, existing.rank_id);
+    const nextAbsent =
+      body.is_absent !== undefined
+        ? body.is_absent
+          ? 1
+          : 0
+        : (existing.is_absent ?? 0);
+    const nextAbsenceNote = nextAbsent
+      ? body.absence_note !== undefined
+        ? str(body.absence_note)
+        : existing.absence_note
+      : null;
 
     const discordId = str(body.discord_id);
     await env.DB.prepare(
       `UPDATE citizens
-          SET name       = COALESCE(?, name),
-              title      = ?,
-              rank_id    = ?,
-              discord_id = ?,
-              notes      = ?,
-              updated_at = ?
+          SET name         = COALESCE(?, name),
+              title        = ?,
+              rank_id      = ?,
+              is_absent    = ?,
+              absence_note = ?,
+              discord_id   = ?,
+              notes        = ?,
+              updated_at   = ?
         WHERE id = ?`,
     )
       .bind(
         str(body.name) || null,
         discordId ? null : str(body.title),
         rankId,
+        nextAbsent,
+        nextAbsenceNote,
         discordId,
         str(body.notes),
         now,
@@ -818,6 +947,13 @@ async function handleCitizens(
     ) {
       await syncNonSuperUserRoles(env, discordId, body.role_ids as unknown[]);
     }
+    await logAction(
+      env,
+      guard.user,
+      "members",
+      "Skyborn modifié",
+      str(body.name) ?? existing.name,
+    );
     return json({ ok: true });
   }
 
@@ -826,6 +962,9 @@ async function handleCitizens(
     const guard = await requirePermission(env, request, "citizens.edit");
     if (guard instanceof Response) return guard;
     const id = decodeURIComponent(parts[2]);
+    const victim = await env.DB.prepare("SELECT name FROM citizens WHERE id = ?")
+      .bind(id)
+      .first<{ name: string }>();
     await env.DB.prepare("DELETE FROM point_history WHERE citizen_id = ?")
       .bind(id)
       .run();
@@ -833,6 +972,7 @@ async function handleCitizens(
       .bind(id)
       .run();
     await env.DB.prepare("DELETE FROM citizens WHERE id = ?").bind(id).run();
+    await logAction(env, guard.user, "members", "Skyborn retiré", victim?.name ?? id);
     return json({ ok: true });
   }
 
@@ -908,6 +1048,7 @@ async function handlePendingUsers(
         .run();
     }
 
+    await logAction(env, guard.user, "admin", "Accès validé", `Compte Discord ${targetId}`);
     return json({ ok: true });
   }
 
@@ -932,6 +1073,7 @@ async function handlePendingUsers(
     await env.DB.prepare("DELETE FROM users WHERE discord_id = ?")
       .bind(targetId)
       .run();
+    await logAction(env, guard.user, "admin", "Demande d'accès refusée", `Discord ${targetId}`);
     return json({ ok: true });
   }
 
@@ -1421,6 +1563,13 @@ async function handleMissions(
       );
     }
 
+    await logAction(
+      env,
+      guard.user,
+      "missions",
+      isFree === 1 ? "Mission libre publiée" : "Mission créée",
+      title,
+    );
     return json({ id, discord_notified: discordNotified });
   }
 
@@ -1569,6 +1718,11 @@ async function handleMissions(
       credited = true;
     }
 
+    if (credited) {
+      await logAction(env, guard.user, "missions", "Mission terminée & créditée", nextTitle);
+    } else if (nextStatus !== existing.status) {
+      await logAction(env, guard.user, "missions", `Mission → ${nextStatus}`, nextTitle);
+    }
     return json({ ok: true, credited });
   }
 
@@ -1592,6 +1746,7 @@ async function handleMissions(
       .bind(id)
       .run();
     await env.DB.prepare("DELETE FROM missions WHERE id = ?").bind(id).run();
+    await logAction(env, guard.user, "missions", "Mission supprimée", id);
     return json({ ok: true });
   }
 
@@ -1725,6 +1880,13 @@ async function handleReports(
       )
       .run();
 
+    await logAction(
+      env,
+      guard.user,
+      "reports",
+      `Rapport rédigé (${category})`,
+      title,
+    );
     return json({ id });
   }
 
@@ -2010,6 +2172,13 @@ async function handleNotes(
       }
     }
 
+    await logAction(
+      env,
+      user,
+      "notes",
+      scope === "council" ? "Post-it Haut Conseil créé" : "Post-it Nation créé",
+      title,
+    );
     return json({ id });
   }
 
@@ -2226,6 +2395,13 @@ async function handleDonations(
         now,
       )
       .run();
+    await logAction(
+      env,
+      guard.user,
+      "economy",
+      `Don enregistré (+${amount})`,
+      citizenLabel ?? str(body.description) ?? undefined,
+    );
     return json({ id });
   }
 
@@ -2354,6 +2530,7 @@ async function handleGains(
         now,
       )
       .run();
+    await logAction(env, guard.user, "economy", `Gain enregistré (+${amount})`, label);
     return json({ id });
   }
 
@@ -2458,6 +2635,7 @@ async function handleExpenses(
         now,
       )
       .run();
+    await logAction(env, guard.user, "economy", `Dépense enregistrée (-${amount})`, label);
     return json({ id });
   }
 
@@ -3197,6 +3375,11 @@ async function ensureSchema(env: Env) {
     `CREATE TABLE IF NOT EXISTS settings (
        key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
      )`,
+    `CREATE TABLE IF NOT EXISTS audit_logs (
+       id TEXT PRIMARY KEY, category TEXT NOT NULL, action TEXT NOT NULL,
+       details TEXT, actor_id TEXT NOT NULL, actor_name TEXT,
+       created_at INTEGER NOT NULL
+     )`,
   ];
   for (const s of stmts) await env.DB.prepare(s).run();
 
@@ -3204,6 +3387,8 @@ async function ensureSchema(env: Env) {
   const alters = [
     "ALTER TABLE citizens ADD COLUMN rank_id TEXT NOT NULL DEFAULT 'citoyen'",
     "ALTER TABLE citizens ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE citizens ADD COLUMN is_absent INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE citizens ADD COLUMN absence_note TEXT",
     "ALTER TABLE notes ADD COLUMN pos_x REAL",
     "ALTER TABLE notes ADD COLUMN pos_y REAL",
     "ALTER TABLE missions ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0",

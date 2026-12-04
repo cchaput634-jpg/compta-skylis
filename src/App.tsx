@@ -22,6 +22,7 @@ import { NotesPage } from "@/components/NotesPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
 import { PendingAccessWidget } from "@/components/PendingAccessWidget";
+import { LogsWidget } from "@/components/LogsWidget";
 import { ToastHost } from "@/components/InlineConfirmButton";
 
 const THEME_STORAGE_KEY = "skylis-theme";
@@ -221,6 +222,8 @@ export function App() {
           onApproved={() => setAdminVersion((v) => v + 1)}
         />
       )}
+
+      {(me.isSuper || can("logs.view")) && <LogsWidget />}
 
       <AnimatePresence>
         {claimOptions && claimOptions.length > 0 && !claimDismissed && (
