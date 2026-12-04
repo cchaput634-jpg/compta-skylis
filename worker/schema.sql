@@ -159,6 +159,16 @@ CREATE TABLE IF NOT EXISTS notes (
 
 CREATE INDEX IF NOT EXISTS idx_notes_scope ON notes(scope, pinned DESC, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS note_shares (
+  note_id    TEXT NOT NULL,
+  citizen_id TEXT NOT NULL,
+  PRIMARY KEY (note_id, citizen_id),
+  FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE,
+  FOREIGN KEY (citizen_id) REFERENCES citizens(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_note_shares_citizen ON note_shares(citizen_id);
+
 /* ===== Dons (entrées) ===== */
 CREATE TABLE IF NOT EXISTS donations (
   id            TEXT PRIMARY KEY,

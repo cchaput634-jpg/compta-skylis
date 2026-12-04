@@ -335,6 +335,7 @@ export async function createNote(data: {
   pinned?: boolean;
   pos_x?: number;
   pos_y?: number;
+  shared_citizen_ids?: string[];
 }): Promise<{ id: string } | { error: string }> {
   const res = await apiJsonOrError<{ id: string }>("/api/notes", {
     method: "POST",
@@ -354,6 +355,7 @@ export async function updateNote(
     pinned?: boolean;
     pos_x?: number | null;
     pos_y?: number | null;
+    shared_citizen_ids?: string[];
   },
 ): Promise<{ ok: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ ok: boolean }>(

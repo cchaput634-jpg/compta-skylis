@@ -128,6 +128,7 @@ export interface NoteItem {
   pinned: boolean;
   pos_x: number | null;
   pos_y: number | null;
+  shared_with: Array<{ id: string; name: string }>;
   created_by: string;
   created_by_name: string | null;
   created_at: number;

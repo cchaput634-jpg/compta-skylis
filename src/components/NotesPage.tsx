@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Eye,
   Globe,
   Lock,
   Pencil,
@@ -11,9 +12,15 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { createNote, deleteNote, fetchNotes, updateNote } from "@/lib/api";
+import {
+  createNote,
+  deleteNote,
+  fetchCitizens,
+  fetchNotes,
+  updateNote,
+} from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import type { NoteColor, NoteItem, NoteScope } from "@/types";
+import type { Citizen, NoteColor, NoteItem, NoteScope } from "@/types";
 
 interface Props {
   canEditNation: boolean;
@@ -60,6 +67,7 @@ export function NotesPage({
   canEditCouncil,
 }: Props) {
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [citizens, setCitizens] = useState<Citizen[]>([]);
   const [loading, setLoading] = useState(true);
   const [board, setBoard] = useState<NoteScope>("nation");
   const [query, setQuery] = useState("");
@@ -79,22 +87,6 @@ export function NotesPage({
     moved: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    if (board === "council" && !canViewCouncil) setBoard("nation");
-  }, [board, canViewCouncil]);
-
-  async function refresh() {
-    setLoading(true);
-    setNotes(await fetchNotes());
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    void refresh();
-  }, []);
-
-  const canEditCurrent = board === "council" ? canEditCouncil : canEditNation;
-
   const nationCount = useMemo(
     () => notes.filter((n) => n.scope === "nation").length,
     [notes],
@@ -103,6 +95,28 @@ export function NotesPage({
     () => notes.filter((n) => n.scope === "council").length,
     [notes],
   );
+  const showCouncilTab = canViewCouncil || councilCount > 0;
+
+  useEffect(() => {
+    if (board === "council" && !showCouncilTab) setBoard("nation");
+  }, [board, showCouncilTab]);
+
+  async function refresh() {
+    setLoading(true);
+    const [n, c] = await Promise.all([
+      fetchNotes(),
+      canEditCouncil ? fetchCitizens() : Promise.resolve([]),
+    ]);
+    setNotes(n);
+    setCitizens(c);
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, [canEditCouncil]);
+
+  const canEditCurrent = board === "council" ? canEditCouncil : canEditNation;
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -260,7 +274,7 @@ export function NotesPage({
             <span>Nation ({nationCount})</span>
           </button>
 
-          {canViewCouncil && (
+          {showCouncilTab && (
             <button
               type="button"
               onClick={() => setBoard("council")}
@@ -271,7 +285,9 @@ export function NotesPage({
               }`}
             >
               <Lock className="h-4 w-4" />
-              <span>Haut Conseil ({councilCount})</span>
+              <span>
+                {canViewCouncil ? "Haut Conseil" : "Partagées avec moi"} ({councilCount})
+              </span>
             </button>
           )}
         </div>
@@ -379,6 +395,15 @@ export function NotesPage({
                       </p>
                     )}
 
+                    {n.scope === "council" && n.shared_with?.length > 0 && (
+                      <div className="mt-2 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-black/10 truncate max-w-full">
+                        <Eye className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">
+                          +{n.shared_with.map((s) => s.name).join(", ")}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="mt-3 pt-1.5 border-t border-black/10 flex items-center justify-between text-[10px] opacity-65">
                       <span className="truncate max-w-[100px]">
                         {n.created_by_name || "Anonyme"}
@@ -438,6 +463,14 @@ export function NotesPage({
                       {n.content}
                     </p>
                   )}
+                  {n.scope === "council" && n.shared_with?.length > 0 && (
+                    <div className="mt-2 inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-black/10 truncate max-w-full">
+                      <Eye className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        +{n.shared_with.map((s) => s.name).join(", ")}
+                      </span>
+                    </div>
+                  )}
                   <div className="mt-3 pt-1.5 border-t border-black/10 flex items-center justify-between text-[11px] opacity-65">
                     <span>{n.created_by_name || "Anonyme"}</span>
                     <span>{formatDate(n.updated_at)}</span>
@@ -455,6 +488,7 @@ export function NotesPage({
             note={editing === "new" ? null : editing}
             defaultScope={board}
             nextIndex={visible.length}
+            citizens={citizens}
             canEditNation={canEditNation}
             canEditCouncil={canEditCouncil}
             onClose={() => setEditing(null)}
@@ -473,6 +507,7 @@ function NoteFormModal({
   note,
   defaultScope,
   nextIndex,
+  citizens,
   canEditNation,
   canEditCouncil,
   onClose,
@@ -481,6 +516,7 @@ function NoteFormModal({
   note: NoteItem | null;
   defaultScope: NoteScope;
   nextIndex: number;
+  citizens: Citizen[];
   canEditNation: boolean;
   canEditCouncil: boolean;
   onClose: () => void;
@@ -493,8 +529,27 @@ function NoteFormModal({
     note?.color ?? (defaultScope === "council" ? "purple" : "amber"),
   );
   const [pinned, setPinned] = useState(note?.pinned ?? false);
+  const [sharedIds, setSharedIds] = useState<Set<string>>(
+    new Set(note?.shared_with?.map((s) => s.id) ?? []),
+  );
+  const [memberSearch, setMemberSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function toggleShared(id: string) {
+    setSharedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const filteredCitizens = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return citizens;
+    return citizens.filter((c) => c.name.toLowerCase().includes(q));
+  }, [citizens, memberSearch]);
 
   async function handleSave() {
     if (!title.trim()) {
@@ -510,6 +565,7 @@ function NoteFormModal({
       content: content.trim() || undefined,
       color,
       pinned,
+      shared_citizen_ids: scope === "council" ? [...sharedIds] : [],
       ...(note ? {} : { pos_x: pos.x, pos_y: pos.y }),
     };
     const res = note
@@ -537,23 +593,24 @@ function NoteFormModal({
         animate={{ scale: 1, y: 0, opacity: 1 }}
         exit={{ scale: 0.95, y: 20, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="card relative w-full max-w-lg p-6"
+        className="card relative w-full max-w-lg max-h-[90vh] flex flex-col p-0"
       >
         <button
           type="button"
           onClick={onClose}
           aria-label="Fermer"
-          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50"
+          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50 z-10"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <h2 className="font-display text-2xl text-sky-gradient tracking-wider">
-          {note ? "Modifier le post-it" : "Nouveau post-it"}
-        </h2>
-        <hr className="section-divider" />
+        <header className="px-6 pt-6 pb-3 border-b border-sky-200">
+          <h2 className="font-display text-2xl text-sky-gradient tracking-wider">
+            {note ? "Modifier le post-it" : "Nouveau post-it"}
+          </h2>
+        </header>
 
-        <div className="space-y-3">
+        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-3 fancy-scroll">
           {canEditNation && canEditCouncil && (
             <div>
               <label className="label">Tableau</label>
@@ -611,6 +668,54 @@ function NoteFormModal({
             </div>
           </div>
 
+          {scope === "council" && (
+            <div>
+              <label className="label">
+                Partager aussi avec des membres ({sharedIds.size})
+              </label>
+              <input
+                type="search"
+                className="input mb-2"
+                placeholder="Rechercher un Skyborn à inviter…"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+              />
+              <div className="max-h-36 overflow-auto rounded-xl border border-sky-200 bg-white/70 p-2 grid grid-cols-1 sm:grid-cols-2 gap-1 fancy-scroll">
+                {filteredCitizens.length === 0 ? (
+                  <div className="col-span-full text-xs italic text-ink-soft p-2 text-center">
+                    Aucun Skyborn disponible.
+                  </div>
+                ) : (
+                  filteredCitizens.map((c) => {
+                    const checked = sharedIds.has(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className={`flex items-center gap-2 px-2 py-1 rounded-lg text-sm cursor-pointer border transition-colors ${
+                          checked
+                            ? "bg-purple-100 border-purple-400 font-medium"
+                            : "border-transparent hover:bg-sky-50"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleShared(c.id)}
+                          className="accent-purple-600"
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+              <p className="text-xs text-ink-soft mt-1 italic">
+                Les membres cochés pourront voir uniquement ce post-it en plus
+                du Haut Conseil.
+              </p>
+            </div>
+          )}
+
           <label className="inline-flex items-center gap-2 text-sm cursor-pointer pt-1">
             <input
               type="checkbox"
@@ -627,21 +732,21 @@ function NoteFormModal({
               {error}
             </div>
           )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="btn-ghost">
-              Annuler
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="btn-primary"
-            >
-              {saving ? "Enregistrement…" : "Enregistrer"}
-            </button>
-          </div>
         </div>
+
+        <footer className="px-6 py-4 border-t border-sky-200 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Annuler
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="btn-primary"
+          >
+            {saving ? "Enregistrement…" : "Enregistrer"}
+          </button>
+        </footer>
       </motion.div>
     </motion.div>
   );

@@ -505,6 +505,7 @@ async function handleCitizens(
       "points.view",
       "points.edit",
       "missions.manage",
+      "notes.council.edit",
     ]);
     if (guard instanceof Response) return guard;
 
@@ -1521,7 +1522,7 @@ async function handleNotes(
   env: Env,
   parts: string[],
 ): Promise<Response> {
-  // GET /api/notes — retourne les notes Nation (pour tous) + Haut Conseil (si autorisé)
+  // GET /api/notes — retourne les notes Nation (pour tous) + Haut Conseil (si autorisé ou partagé individuellement)
   if (!parts[2] && request.method === "GET") {
     const user = await getSessionUser(env, request);
     if (!user) return json({ error: "Non connecté" }, 401);
@@ -1531,29 +1532,44 @@ async function handleNotes(
       permissions.has("notes.council.view") ||
       permissions.has("notes.council.edit");
 
-    const rows = canViewCouncil
-      ? await env.DB.prepare(
-          `SELECT n.id, n.scope, n.title, n.content, n.color, n.pinned, n.pos_x, n.pos_y,
-                  n.created_by, COALESCE(c.name, n.created_by_name) AS created_by_name,
-                  n.created_at, n.updated_at
-             FROM notes n
-             LEFT JOIN citizens c ON c.discord_id = n.created_by
-            ORDER BY n.pinned DESC, n.updated_at DESC`,
-        ).all()
-      : await env.DB.prepare(
-          `SELECT n.id, n.scope, n.title, n.content, n.color, n.pinned, n.pos_x, n.pos_y,
-                  n.created_by, COALESCE(c.name, n.created_by_name) AS created_by_name,
-                  n.created_at, n.updated_at
-             FROM notes n
-             LEFT JOIN citizens c ON c.discord_id = n.created_by
-            WHERE n.scope = 'nation'
-            ORDER BY n.pinned DESC, n.updated_at DESC`,
-        ).all();
+    const [myCitizensRes, notesRes, sharesRes] = await Promise.all([
+      env.DB.prepare("SELECT id FROM citizens WHERE discord_id = ?")
+        .bind(user.discord_id)
+        .all<{ id: string }>(),
+      env.DB.prepare(
+        `SELECT n.id, n.scope, n.title, n.content, n.color, n.pinned, n.pos_x, n.pos_y,
+                n.created_by, COALESCE(c.name, n.created_by_name) AS created_by_name,
+                n.created_at, n.updated_at
+           FROM notes n
+           LEFT JOIN citizens c ON c.discord_id = n.created_by
+          ORDER BY n.pinned DESC, n.updated_at DESC`,
+      ).all<Record<string, unknown>>(),
+      env.DB.prepare(
+        `SELECT ns.note_id, c.id AS citizen_id, c.name
+           FROM note_shares ns
+           JOIN citizens c ON c.id = ns.citizen_id
+          ORDER BY c.name COLLATE NOCASE`,
+      ).all<{ note_id: string; citizen_id: string; name: string }>(),
+    ]);
+
+    const myCitizenIds = new Set((myCitizensRes.results ?? []).map((c) => c.id));
+    const sharesByNote: Record<string, Array<{ id: string; name: string }>> = {};
+    for (const s of sharesRes.results ?? []) {
+      (sharesByNote[s.note_id] ??= []).push({ id: s.citizen_id, name: s.name });
+    }
+
+    const visible = (notesRes.results ?? []).filter((n) => {
+      if (n.scope === "nation") return true;
+      if (canViewCouncil) return true;
+      const shared = sharesByNote[String(n.id)] ?? [];
+      return shared.some((s) => myCitizenIds.has(s.id));
+    });
 
     return json(
-      (rows.results ?? []).map((n: Record<string, unknown>) => ({
+      visible.map((n) => ({
         ...n,
         pinned: n.pinned === 1,
+        shared_with: sharesByNote[String(n.id)] ?? [],
       })),
     );
   }
@@ -1615,6 +1631,18 @@ async function handleNotes(
         now,
       )
       .run();
+
+    if (scope === "council" && Array.isArray(body.shared_citizen_ids)) {
+      for (const cid of body.shared_citizen_ids as unknown[]) {
+        if (typeof cid === "string" && cid.trim()) {
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO note_shares (note_id, citizen_id) VALUES (?, ?)",
+          )
+            .bind(id, cid.trim())
+            .run();
+        }
+      }
+    }
 
     return json({ id });
   }
@@ -1704,6 +1732,25 @@ async function handleNotes(
       )
       .run();
 
+    if (nextScope !== "council") {
+      await env.DB.prepare("DELETE FROM note_shares WHERE note_id = ?")
+        .bind(id)
+        .run();
+    } else if (Array.isArray(body.shared_citizen_ids)) {
+      await env.DB.prepare("DELETE FROM note_shares WHERE note_id = ?")
+        .bind(id)
+        .run();
+      for (const cid of body.shared_citizen_ids as unknown[]) {
+        if (typeof cid === "string" && cid.trim()) {
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO note_shares (note_id, citizen_id) VALUES (?, ?)",
+          )
+            .bind(id, cid.trim())
+            .run();
+        }
+      }
+    }
+
     return json({ ok: true });
   }
 
@@ -1736,6 +1783,9 @@ async function handleNotes(
       return json({ error: "Permission insuffisante." }, 403);
     }
 
+    await env.DB.prepare("DELETE FROM note_shares WHERE note_id = ?")
+      .bind(id)
+      .run();
     await env.DB.prepare("DELETE FROM notes WHERE id = ?").bind(id).run();
     return json({ ok: true });
   }
@@ -2680,6 +2730,10 @@ async function ensureSchema(env: Env) {
        pos_x REAL, pos_y REAL,
        created_by TEXT NOT NULL, created_by_name TEXT,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS note_shares (
+       note_id TEXT NOT NULL, citizen_id TEXT NOT NULL,
+       PRIMARY KEY (note_id, citizen_id)
      )`,
     `CREATE TABLE IF NOT EXISTS donations (
        id TEXT PRIMARY KEY, citizen_id TEXT, citizen_label TEXT,
