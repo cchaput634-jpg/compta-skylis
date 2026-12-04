@@ -50,26 +50,76 @@ export function Nav({
 }: Props) {
   return (
     <header className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
-      <div className="card flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between p-3 sm:p-4">
-        {/* Branding */}
-        <div className="flex items-center gap-3">
-          <img
-            src={logoEgg}
-            alt=""
-            className="h-11 w-auto drop-shadow-[0_4px_8px_rgba(13,148,136,0.35)]"
-          />
-          <div>
-            <div className="font-display text-xl text-sky-gradient tracking-wider leading-tight">
-              Skylis
+      <div className="card flex flex-col gap-3 p-3 sm:p-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          {/* Branding */}
+          <div className="flex items-center gap-3 shrink-0">
+            <img
+              src={logoEgg}
+              alt=""
+              className="h-10 w-auto drop-shadow-[0_4px_8px_rgba(13,148,136,0.35)]"
+            />
+            <div>
+              <div className="font-display text-xl text-sky-gradient tracking-wider leading-tight">
+                Skylis
+              </div>
+              <div className="text-xs text-ink-soft italic">
+                Portail des Skyborns
+              </div>
             </div>
-            <div className="text-xs text-ink-soft italic">
-              Portail des Skyborns
+          </div>
+
+          {/* User + actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleDark}
+              className="btn-ghost px-2.5 shrink-0"
+              title={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+              aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+            >
+              {dark ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/70 border border-sky-300/70 text-sm max-w-[180px] shrink-0 overflow-hidden">
+              {user.avatar ? (
+                <img
+                  src={`https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=32`}
+                  alt=""
+                  className="h-6 w-6 rounded-full shrink-0"
+                />
+              ) : (
+                <span className="h-6 w-6 rounded-full bg-sky-200 grid place-items-center text-sky-700 text-xs font-display shrink-0">
+                  {user.username.charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span className="text-sky-800 truncate">{user.username}</span>
             </div>
+
+            {canManage && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="btn-ghost shrink-0"
+                title="Administration"
+              >
+                <Settings className="h-4 w-4" />
+                <span className="hidden sm:inline">Admin</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onLogout}
+              className="btn-ghost shrink-0"
+              title="Déconnexion"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
         {/* Nav tabs */}
-        <nav className="flex items-center flex-wrap gap-1.5">
+        <nav className="flex items-center flex-wrap gap-1.5 pt-2 border-t border-sky-200/70">
           <TabBtn
             active={view === "dashboard"}
             onClick={() => onView("dashboard")}
@@ -113,54 +163,6 @@ export function Nav({
             />
           )}
         </nav>
-
-        {/* User + actions */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleDark}
-            className="btn-ghost px-2.5"
-            title={dark ? "Passer en thème clair" : "Passer en thème sombre"}
-            aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
-          >
-            {dark ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/70 border border-sky-300/70 text-sm">
-            {user.avatar ? (
-              <img
-                src={`https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=32`}
-                alt=""
-                className="h-6 w-6 rounded-full"
-              />
-            ) : (
-              <span className="h-6 w-6 rounded-full bg-sky-200 grid place-items-center text-sky-700 text-xs font-display">
-                {user.username.charAt(0).toUpperCase()}
-              </span>
-            )}
-            <span className="text-sky-800">{user.username}</span>
-          </div>
-
-          {canManage && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="btn-ghost"
-              title="Administration"
-            >
-              <Settings className="h-4 w-4" />
-              <span className="hidden sm:inline">Admin</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onLogout}
-            className="btn-ghost"
-            title="Déconnexion"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
       </div>
     </header>
   );
