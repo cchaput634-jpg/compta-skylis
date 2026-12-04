@@ -513,37 +513,103 @@ html.dark .citizen-picker-item[data-active="true"] {
   background: rgba(20, 184, 166, 0.18);
 }
 
-/* Harmonisation des utilitaires clairs dans les composants existants en mode sombre */
+/* Harmonisation complète des utilitaires clairs en mode sombre (hors post-it papier) */
+html.dark .text-ink {
+  color: #eafaf8 !important;
+}
+html.dark .text-ink-soft {
+  color: #a3d9d2 !important;
+}
+html.dark .text-ink-soft\/60 {
+  color: rgba(163, 217, 210, 0.65) !important;
+}
+
 html.dark .bg-white\/70,
 html.dark .bg-white\/75,
 html.dark .bg-white\/80,
 html.dark .bg-white\/60 {
-  background-color: rgba(10, 32, 38, 0.78) !important;
+  background-color: rgba(10, 32, 38, 0.8) !important;
+}
+html.dark .hover\:bg-white\/70:hover,
+html.dark .hover\:bg-white:hover {
+  background-color: rgba(20, 64, 74, 0.72) !important;
 }
 html.dark .bg-white {
   background-color: #0b242a !important;
 }
 html.dark .bg-sky-50\/80,
-html.dark .bg-sky-50 {
-  background-color: rgba(13, 46, 54, 0.72) !important;
+html.dark .bg-sky-50,
+html.dark .hover\:bg-sky-50:hover {
+  background-color: rgba(13, 46, 54, 0.78) !important;
 }
-html.dark .bg-sky-100 {
+html.dark .bg-sky-100,
+html.dark .bg-sky-100\/90 {
   background-color: rgba(17, 72, 82, 0.65) !important;
 }
+html.dark .bg-red-50 {
+  background-color: rgba(127, 29, 29, 0.38) !important;
+}
+html.dark .bg-emerald-50 {
+  background-color: rgba(6, 78, 59, 0.45) !important;
+}
+html.dark .bg-purple-50\/40,
+html.dark .hover\:bg-purple-50:hover {
+  background-color: rgba(88, 28, 135, 0.28) !important;
+}
+
+/* Badges & pastilles harmonisés en mode sombre */
+html.dark .bg-slate-100   { background-color: rgba(51, 65, 85, 0.72) !important; color: #e2e8f0 !important; border-color: rgba(148, 163, 184, 0.45) !important; }
+html.dark .bg-teal-100    { background-color: rgba(17, 94, 89, 0.68) !important; color: #99f6ea !important; border-color: rgba(45, 212, 191, 0.45) !important; }
+html.dark .bg-emerald-100 { background-color: rgba(6, 95, 70, 0.68) !important; color: #a7f3d0 !important; border-color: rgba(52, 211, 153, 0.45) !important; }
+html.dark .bg-amber-100   { background-color: rgba(146, 64, 14, 0.62) !important; color: #fde68a !important; border-color: rgba(251, 191, 36, 0.48) !important; }
+html.dark .bg-gold-100    { background-color: rgba(146, 64, 14, 0.58) !important; color: #fde68a !important; border-color: rgba(251, 191, 36, 0.48) !important; }
+html.dark .bg-purple-100  { background-color: rgba(107, 33, 168, 0.62) !important; color: #e9d5ff !important; border-color: rgba(192, 132, 252, 0.48) !important; }
+html.dark .bg-red-100,
+html.dark .bg-red-200     { background-color: rgba(153, 27, 27, 0.62) !important; color: #fecaca !important; border-color: rgba(248, 113, 113, 0.5) !important; }
+html.dark .bg-rose-100    { background-color: rgba(159, 18, 57, 0.62) !important; color: #fecdd3 !important; border-color: rgba(251, 113, 133, 0.48) !important; }
+
 html.dark .border-sky-200,
 html.dark .border-sky-200\/80,
 html.dark .border-sky-200\/70,
 html.dark .border-sky-200\/60,
 html.dark .border-sky-300\/70 {
-  border-color: rgba(45, 212, 191, 0.24) !important;
+  border-color: rgba(45, 212, 191, 0.25) !important;
 }
+html.dark .border-red-200 {
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+html.dark .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+html.dark .border-purple-300,
+html.dark .border-purple-300\/80 {
+  border-color: rgba(192, 132, 252, 0.45) !important;
+}
+
 html.dark .text-sky-900,
 html.dark .text-sky-800 {
   color: #ccfbf5 !important;
 }
-html.dark .text-sky-700 {
+html.dark .text-sky-700,
+html.dark .text-sky-700\/70 {
   color: #5eead4 !important;
 }
-html.dark .text-gold-700 {
-  color: #fbbf24 !important;
+html.dark .text-gold-700,
+html.dark .text-gold-800 {
+  color: #fcd34d !important;
+}
+html.dark .text-emerald-700,
+html.dark .text-emerald-900 {
+  color: #6ee7b7 !important;
+}
+html.dark .text-red-700 {
+  color: #fca5a5 !important;
+}
+html.dark .text-purple-900,
+html.dark .text-purple-800,
+html.dark .text-purple-700 {
+  color: #d8b4fe !important;
+}
+html.dark .fill-gold-800 {
+  fill: #fde68a !important;
 }
