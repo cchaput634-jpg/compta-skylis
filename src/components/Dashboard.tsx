@@ -14,12 +14,13 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { fetchMissions, fetchSummary, fetchTopDonors } from "@/lib/api";
-import { getNextRank, getRank } from "@/lib/ranks";
+import { getNextRank, getRank, getRankBadgeClass, type RankInfo } from "@/lib/ranks";
 import type { Mission, Summary, TopDonor } from "@/types";
 import type { View } from "./Nav";
 import { Amount } from "./Amount";
 
 interface Props {
+  ranks: RankInfo[];
   onNavigate: (v: View) => void;
   canSeeCitizens: boolean;
   canSeeEconomy: boolean;
@@ -31,6 +32,7 @@ interface Props {
 const nf = new Intl.NumberFormat("fr-FR");
 
 export function Dashboard({
+  ranks,
   onNavigate,
   canSeeCitizens,
   canSeeEconomy,
@@ -65,8 +67,8 @@ export function Dashboard({
 
   const myCitizen = summary?.myProfile?.citizen ?? null;
   const myRoles = summary?.myProfile?.roles ?? [];
-  const myRank = myCitizen ? getRank(myCitizen.rank_id) : null;
-  const myNextRank = myCitizen ? getNextRank(myCitizen.rank_id) : null;
+  const myRank = myCitizen ? getRank(ranks, myCitizen.rank_id) : null;
+  const myNextRank = myCitizen ? getNextRank(ranks, myCitizen.rank_id) : null;
 
   const activeMissions = missions.filter(
     (m) => m.status === "open" || m.status === "in_progress",
@@ -94,7 +96,7 @@ export function Dashboard({
               </span>
               {myRank && (
                 <span
-                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border ${myRank.badgeClass}`}
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border ${getRankBadgeClass(myRank.color)}`}
                 >
                   {myRank.name}
                 </span>
@@ -112,7 +114,7 @@ export function Dashboard({
                   {myCitizen.missions_completed > 1 ? "s" : ""} terminée
                   {myCitizen.missions_completed > 1 ? "s" : ""}
                 </span>
-                {myRank && myRank.unlocks !== "—" && (
+                {myRank && myRank.unlocks && myRank.unlocks !== "—" && (
                   <span>· {myRank.unlocks}</span>
                 )}
               </div>

@@ -23,11 +23,12 @@ import {
   updateMission,
 } from "@/lib/api";
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
-import { getRank, RANKS, type RankId } from "@/lib/ranks";
+import { getRank, getRankBadgeClass, type RankId, type RankInfo } from "@/lib/ranks";
 import type { Citizen, Mission, MissionStatus } from "@/types";
 import { Amount } from "./Amount";
 
 interface Props {
+  ranks: RankInfo[];
   canViewAll: boolean;
   canManage: boolean;
   canConfidential: boolean;
@@ -59,6 +60,7 @@ const STATUS_META: Record<
 const nf = new Intl.NumberFormat("fr-FR");
 
 export function MissionsPage({
+  ranks,
   canViewAll,
   canManage,
   canConfidential,
@@ -245,7 +247,7 @@ export function MissionsPage({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((m) => {
             const st = STATUS_META[m.status];
-            const minRank = getRank(m.min_rank);
+            const minRank = getRank(ranks, m.min_rank);
             const canEditThis =
               canManage && (!m.is_confidential || canConfidential);
 
@@ -270,7 +272,7 @@ export function MissionsPage({
                         {st.label}
                       </span>
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs border ${minRank.badgeClass}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs border ${getRankBadgeClass(minRank.color)}`}
                       >
                         Rang min : {minRank.name}
                       </span>
@@ -368,7 +370,7 @@ export function MissionsPage({
                         >
                           <span>{a.name}</span>
                           <span className="text-[10px] text-ink-soft">
-                            ({getRank(a.rank_id).name})
+                            ({getRank(ranks, a.rank_id).name})
                           </span>
                         </span>
                       ))}
@@ -414,6 +416,7 @@ export function MissionsPage({
         {editing && (
           <MissionFormModal
             mission={editing === "new" ? null : editing}
+            ranks={ranks}
             citizens={citizens}
             canConfidential={canConfidential}
             canViewPoints={canViewPoints}
@@ -459,6 +462,7 @@ function StatusPill({
 
 function MissionFormModal({
   mission,
+  ranks,
   citizens,
   canConfidential,
   canViewPoints,
@@ -466,6 +470,7 @@ function MissionFormModal({
   onSaved,
 }: {
   mission: Mission | null;
+  ranks: RankInfo[];
   citizens: Citizen[];
   canConfidential: boolean;
   canViewPoints: boolean;
@@ -480,7 +485,9 @@ function MissionFormModal({
   const [moneyReward, setMoneyReward] = useState(
     mission?.money_reward ? String(mission.money_reward) : "0",
   );
-  const [minRank, setMinRank] = useState<RankId>(mission?.min_rank ?? "citoyen");
+  const [minRank, setMinRank] = useState<RankId>(
+    mission?.min_rank ?? ranks[0]?.id ?? "citoyen",
+  );
   const [status, setStatus] = useState<MissionStatus>(mission?.status ?? "open");
   const [dueDate, setDueDate] = useState(
     mission?.due_at ? dateInputValue(mission.due_at) : "",
@@ -627,7 +634,7 @@ function MissionFormModal({
                 value={minRank}
                 onChange={(e) => setMinRank(e.target.value as RankId)}
               >
-                {RANKS.map((r) => (
+                {ranks.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
                   </option>
@@ -723,7 +730,7 @@ function MissionFormModal({
                       />
                       <span className="truncate flex-1">{c.name}</span>
                       <span className="text-[11px] text-ink-soft shrink-0">
-                        {getRank(c.rank_id).name}
+                        {getRank(ranks, c.rank_id).name}
                       </span>
                     </label>
                   );

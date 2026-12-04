@@ -44,6 +44,18 @@ CREATE TABLE IF NOT EXISTS user_roles (
   PRIMARY KEY (user_id, role_id)
 );
 
+/* ===== Grille des Rangs (modifiable) ===== */
+CREATE TABLE IF NOT EXISTS ranks (
+  id                TEXT PRIMARY KEY,
+  sort_order        INTEGER NOT NULL,
+  name              TEXT NOT NULL,
+  points_required   INTEGER NOT NULL DEFAULT 0,
+  missions_required INTEGER NOT NULL DEFAULT 0,
+  extra_condition   TEXT,
+  unlocks           TEXT,
+  color             TEXT NOT NULL DEFAULT 'sky'
+);
+
 /* ===== Skyborns (Citoyens de Skylis) ===== */
 CREATE TABLE IF NOT EXISTS citizens (
   id          TEXT PRIMARY KEY,

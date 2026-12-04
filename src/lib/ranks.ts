@@ -1,102 +1,174 @@
 /**
- * Référentiel des rangs des Skyborns — Nation de Skylis.
+ * Référentiel dynamique des rangs — Skylis.
+ * Les rangs sont stockés en base D1 et modifiables depuis l'interface.
  */
 
-export type RankId =
-  | "citoyen"
-  | "eveille"
-  | "aspirant"
-  | "confirme"
-  | "herault"
-  | "eminence";
+export type RankId = string;
+
+export type RankColor =
+  | "slate"
+  | "sky"
+  | "teal"
+  | "emerald"
+  | "amber"
+  | "gold"
+  | "purple"
+  | "rose";
 
 export interface RankInfo {
   id: RankId;
-  order: number;
+  sort_order: number;
   name: string;
-  pointsRequired: number;
-  missionsRequired: number;
-  extraCondition: string;
-  unlocks: string;
-  /** Classes Tailwind pour le badge de rang */
-  badgeClass: string;
+  /** Null si l'utilisateur courant n'a pas accès à la vision des points */
+  points_required: number | null;
+  missions_required: number;
+  extra_condition: string | null;
+  unlocks: string | null;
+  color: string;
 }
 
-export const RANKS: readonly RankInfo[] = [
+export const RANK_COLOR_OPTIONS: ReadonlyArray<{
+  value: RankColor;
+  label: string;
+  badgeClass: string;
+}> = [
   {
-    id: "citoyen",
-    order: 0,
-    name: "Citoyen",
-    pointsRequired: 0,
-    missionsRequired: 0,
-    extraCondition: "Aucune",
-    unlocks: "Membre de la nation",
+    value: "slate",
+    label: "Ardoise",
     badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
   },
   {
-    id: "eveille",
-    order: 1,
-    name: "Éveillé",
-    pointsRequired: 500,
-    missionsRequired: 2,
-    extraCondition: "2 missions + Aider la nation de manière volontaire (hors mission)",
-    unlocks: "—",
+    value: "sky",
+    label: "Azur",
     badgeClass: "bg-sky-100 text-sky-800 border-sky-300",
   },
   {
-    id: "aspirant",
-    order: 2,
-    name: "Aspirant",
-    pointsRequired: 1000,
-    missionsRequired: 3,
-    extraCondition: "3 missions + Avoir assisté à une réunion politique de la nation",
-    unlocks: "Peut avoir des missions personnalisées",
+    value: "teal",
+    label: "Turquoise",
     badgeClass: "bg-teal-100 text-teal-800 border-teal-300",
   },
   {
-    id: "confirme",
-    order: 3,
-    name: "Confirmé",
-    pointsRequired: 2000,
-    missionsRequired: 4,
-    extraCondition: "4 missions + Participer régulièrement aux activités de la nation",
-    unlocks: "Peut assister et participer aux jugements + Requis pour être Nébuleuse",
+    value: "emerald",
+    label: "Émeraude",
     badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-300",
   },
   {
-    id: "herault",
-    order: 4,
-    name: "Hérault",
-    pointsRequired: 3500,
-    missionsRequired: 5,
-    extraCondition: "5 missions + Avoir assisté et participé à un jugement de la nation",
-    unlocks: "Peut avoir un soutien financier et logistique pour des projets",
+    value: "amber",
+    label: "Ambre",
     badgeClass: "bg-amber-100 text-amber-800 border-amber-300",
   },
   {
-    id: "eminence",
-    order: 5,
-    name: "Éminence",
-    pointsRequired: 5000,
-    missionsRequired: 6,
-    extraCondition: "6 missions + Être recommandé pour une éminence",
-    unlocks:
-      "Peut diriger une section de la nation sous la supervision des Lunos + Requis pour être Lunos et +",
+    value: "gold",
+    label: "Or",
     badgeClass:
       "bg-gradient-to-r from-amber-200 to-yellow-100 text-amber-900 border-amber-400 font-semibold",
   },
+  {
+    value: "purple",
+    label: "Améthyste",
+    badgeClass: "bg-purple-100 text-purple-800 border-purple-300",
+  },
+  {
+    value: "rose",
+    label: "Rose",
+    badgeClass: "bg-rose-100 text-rose-800 border-rose-300",
+  },
 ];
 
-export function getRank(rankId: string | null | undefined): RankInfo {
-  return RANKS.find((r) => r.id === rankId) ?? RANKS[0];
+export const DEFAULT_RANKS: readonly RankInfo[] = [
+  {
+    id: "citoyen",
+    sort_order: 0,
+    name: "Citoyen",
+    points_required: 0,
+    missions_required: 0,
+    extra_condition: "Aucune",
+    unlocks: "Membre de la nation",
+    color: "slate",
+  },
+  {
+    id: "eveille",
+    sort_order: 1,
+    name: "Éveillé",
+    points_required: 500,
+    missions_required: 2,
+    extra_condition: "2 missions + Aider la nation de manière volontaire (hors mission)",
+    unlocks: "—",
+    color: "sky",
+  },
+  {
+    id: "aspirant",
+    sort_order: 2,
+    name: "Aspirant",
+    points_required: 1000,
+    missions_required: 3,
+    extra_condition: "3 missions + Avoir assisté à une réunion politique de la nation",
+    unlocks: "Peut avoir des missions personnalisées",
+    color: "teal",
+  },
+  {
+    id: "confirme",
+    sort_order: 3,
+    name: "Confirmé",
+    points_required: 2000,
+    missions_required: 4,
+    extra_condition: "4 missions + Participer régulièrement aux activités de la nation",
+    unlocks: "Peut assister et participer aux jugements + Requis pour être Nébuleuse",
+    color: "emerald",
+  },
+  {
+    id: "herault",
+    sort_order: 4,
+    name: "Hérault",
+    points_required: 3500,
+    missions_required: 5,
+    extra_condition: "5 missions + Avoir assisté et participé à un jugement de la nation",
+    unlocks: "Peut avoir un soutien financier et logistique pour des projets",
+    color: "amber",
+  },
+  {
+    id: "eminence",
+    sort_order: 5,
+    name: "Éminence",
+    points_required: 5000,
+    missions_required: 6,
+    extra_condition: "6 missions + Être recommandé pour une éminence",
+    unlocks:
+      "Peut diriger une section de la nation sous la supervision des Lunos + Requis pour être Lunos et +",
+    color: "gold",
+  },
+];
+
+export function getRankBadgeClass(color: string | null | undefined): string {
+  return (
+    RANK_COLOR_OPTIONS.find((c) => c.value === color)?.badgeClass ??
+    RANK_COLOR_OPTIONS[1].badgeClass
+  );
 }
 
-export function getNextRank(rankId: string | null | undefined): RankInfo | null {
-  const cur = getRank(rankId);
-  return RANKS[cur.order + 1] ?? null;
+export function getRank(
+  ranks: readonly RankInfo[],
+  rankId: string | null | undefined,
+): RankInfo {
+  const list = ranks.length > 0 ? ranks : DEFAULT_RANKS;
+  return list.find((r) => r.id === rankId) ?? list[0];
 }
 
-export function getPrevRank(rankId: string | null | undefined): RankInfo | null {
-  const cur = getRank(rankId);
-  return cur.order > 0 ? RANKS[cur.order - 1] : null;
+export function getNextRank(
+  ranks: readonly RankInfo[],
+  rankId: string | null | undefined,
+): RankInfo | null {
+  const list = ranks.length > 0 ? ranks : DEFAULT_RANKS;
+  const idx = list.findIndex((r) => r.id === rankId);
+  const currentIdx = idx >= 0 ? idx : 0;
+  return list[currentIdx + 1] ?? null;
+}
+
+export function getPrevRank(
+  ranks: readonly RankInfo[],
+  rankId: string | null | undefined,
+): RankInfo | null {
+  const list = ranks.length > 0 ? ranks : DEFAULT_RANKS;
+  const idx = list.findIndex((r) => r.id === rankId);
+  return idx > 0 ? list[idx - 1] : null;
 }

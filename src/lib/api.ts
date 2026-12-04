@@ -17,7 +17,7 @@ import type {
   Summary,
   TopDonor,
 } from "@/types";
-import type { RankId } from "@/lib/ranks";
+import type { RankId, RankInfo } from "@/lib/ranks";
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T | null> {
   try {
@@ -94,6 +94,62 @@ export async function fetchUserOptions(): Promise<UserOption[]> {
 
 export async function fetchRoleOptions(): Promise<RoleOption[]> {
   return (await apiJson<RoleOption[]>("/api/options/roles")) ?? [];
+}
+
+/* ===== Rangs ===== */
+
+export async function fetchRanks(): Promise<RankInfo[]> {
+  return (await apiJson<RankInfo[]>("/api/ranks")) ?? [];
+}
+
+export async function createRank(data: {
+  name: string;
+  sort_order?: number;
+  points_required?: number;
+  missions_required?: number;
+  extra_condition?: string;
+  unlocks?: string;
+  color?: string;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/ranks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateRank(
+  id: string,
+  patch: {
+    name?: string;
+    sort_order?: number;
+    points_required?: number;
+    missions_required?: number;
+    extra_condition?: string | null;
+    unlocks?: string | null;
+    color?: string;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/ranks/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteRank(
+  id: string,
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/ranks/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
 }
 
 /* ===== Citoyens ===== */

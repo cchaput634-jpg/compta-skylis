@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { fetchMe, loginWithDiscord, logoutDiscord } from "@/lib/api";
+import { fetchMe, fetchRanks, loginWithDiscord, logoutDiscord } from "@/lib/api";
+import { DEFAULT_RANKS, type RankInfo } from "@/lib/ranks";
 import logoEgg from "/logo.png";
 import type { MeResponse, PermissionKey } from "@/types";
 import { Nav, type View } from "@/components/Nav";
@@ -12,11 +13,22 @@ import { AdminPanel } from "@/components/AdminPanel";
 
 export function App() {
   const [me, setMe] = useState<MeResponse | null>(null);
+  const [ranks, setRanks] = useState<RankInfo[]>([...DEFAULT_RANKS]);
   const [view, setView] = useState<View>("dashboard");
   const [adminOpen, setAdminOpen] = useState(false);
 
+  const refreshRanks = useCallback(async () => {
+    const list = await fetchRanks();
+    if (list.length > 0) setRanks(list);
+  }, []);
+
   const refresh = useCallback(async () => {
-    setMe(await fetchMe());
+    const nextMe = await fetchMe();
+    setMe(nextMe);
+    if (nextMe.user) {
+      const list = await fetchRanks();
+      if (list.length > 0) setRanks(list);
+    }
   }, []);
 
   useEffect(() => {
@@ -71,6 +83,7 @@ export function App() {
       <main className="flex-1">
         {view === "dashboard" && (
           <Dashboard
+            ranks={ranks}
             onNavigate={setView}
             canSeeCitizens={canSeeCitizens}
             canSeeEconomy={canSeeEconomy}
@@ -81,13 +94,17 @@ export function App() {
         )}
         {view === "citizens" && canSeeCitizens && (
           <CitizensPage
+            ranks={ranks}
+            onRanksChanged={refreshRanks}
             canEdit={can("citizens.edit")}
             canViewPoints={canViewPoints}
             canEditPoints={canEditPoints}
+            canEditRanks={canEditPoints || me.isSuper || can("manage_users")}
           />
         )}
         {view === "missions" && (
           <MissionsPage
+            ranks={ranks}
             canViewAll={canViewAllMissions}
             canManage={canManageMissions}
             canConfidential={canConfidentialMissions}

@@ -53,6 +53,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     return json({ permissions: PERMISSIONS });
   }
 
+  if (section === "ranks") return handleRanks(request, env, parts);
   if (section === "citizens") return handleCitizens(request, env, parts);
   if (section === "missions") return handleMissions(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
@@ -67,43 +68,284 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 }
 
 /* =========================================================
-   RANGS (référentiel serveur)
+   RANGS (dynamiques en base D1, pré-remplis par défaut)
    ========================================================= */
 
-interface RankDef {
+interface RankRow {
   id: string;
+  sort_order: number;
   name: string;
-  pointsRequired: number;
-  missionsRequired: number;
+  points_required: number;
+  missions_required: number;
+  extra_condition: string | null;
+  unlocks: string | null;
+  color: string;
 }
 
-const RANKS: readonly RankDef[] = [
-  { id: "citoyen", name: "Citoyen", pointsRequired: 0, missionsRequired: 0 },
-  { id: "eveille", name: "Éveillé", pointsRequired: 500, missionsRequired: 2 },
-  { id: "aspirant", name: "Aspirant", pointsRequired: 1000, missionsRequired: 3 },
-  { id: "confirme", name: "Confirmé", pointsRequired: 2000, missionsRequired: 4 },
-  { id: "herault", name: "Hérault", pointsRequired: 3500, missionsRequired: 5 },
-  { id: "eminence", name: "Éminence", pointsRequired: 5000, missionsRequired: 6 },
+const DEFAULT_RANKS: readonly RankRow[] = [
+  {
+    id: "citoyen",
+    sort_order: 0,
+    name: "Citoyen",
+    points_required: 0,
+    missions_required: 0,
+    extra_condition: "Aucune",
+    unlocks: "Membre de la nation",
+    color: "slate",
+  },
+  {
+    id: "eveille",
+    sort_order: 1,
+    name: "Éveillé",
+    points_required: 500,
+    missions_required: 2,
+    extra_condition: "2 missions + Aider la nation de manière volontaire (hors mission)",
+    unlocks: "—",
+    color: "sky",
+  },
+  {
+    id: "aspirant",
+    sort_order: 2,
+    name: "Aspirant",
+    points_required: 1000,
+    missions_required: 3,
+    extra_condition: "3 missions + Avoir assisté à une réunion politique de la nation",
+    unlocks: "Peut avoir des missions personnalisées",
+    color: "teal",
+  },
+  {
+    id: "confirme",
+    sort_order: 3,
+    name: "Confirmé",
+    points_required: 2000,
+    missions_required: 4,
+    extra_condition: "4 missions + Participer régulièrement aux activités de la nation",
+    unlocks: "Peut assister et participer aux jugements + Requis pour être Nébuleuse",
+    color: "emerald",
+  },
+  {
+    id: "herault",
+    sort_order: 4,
+    name: "Hérault",
+    points_required: 3500,
+    missions_required: 5,
+    extra_condition: "5 missions + Avoir assisté et participé à un jugement de la nation",
+    unlocks: "Peut avoir un soutien financier et logistique pour des projets",
+    color: "amber",
+  },
+  {
+    id: "eminence",
+    sort_order: 5,
+    name: "Éminence",
+    points_required: 5000,
+    missions_required: 6,
+    extra_condition: "6 missions + Être recommandé pour une éminence",
+    unlocks:
+      "Peut diriger une section de la nation sous la supervision des Lunos + Requis pour être Lunos et +",
+    color: "gold",
+  },
 ];
 
-const VALID_RANK_IDS = new Set(RANKS.map((r) => r.id));
+const VALID_RANK_COLORS = new Set([
+  "slate",
+  "sky",
+  "teal",
+  "emerald",
+  "amber",
+  "gold",
+  "purple",
+  "rose",
+]);
+
+async function loadRanks(env: Env): Promise<RankRow[]> {
+  const res = await env.DB.prepare(
+    `SELECT id, sort_order, name, points_required, missions_required,
+            extra_condition, unlocks, color
+       FROM ranks
+      ORDER BY sort_order ASC, points_required ASC, name COLLATE NOCASE`,
+  ).all<RankRow>();
+  return res.results && res.results.length > 0 ? res.results : [...DEFAULT_RANKS];
+}
 
 function computeRankStatus(
+  ranks: RankRow[],
   rankId: string,
   points: number,
 ): "eligible" | "demote" | "ok" {
-  const idx = RANKS.findIndex((r) => r.id === rankId);
+  const idx = ranks.findIndex((r) => r.id === rankId);
   const currentIdx = idx >= 0 ? idx : 0;
-  const current = RANKS[currentIdx];
-  if (points < current.pointsRequired) return "demote";
-  const next = RANKS[currentIdx + 1];
-  if (next && points >= next.pointsRequired) return "eligible";
+  const current = ranks[currentIdx];
+  if (!current) return "ok";
+  if (points < current.points_required) return "demote";
+  const next = ranks[currentIdx + 1];
+  if (next && points >= next.points_required) return "eligible";
   return "ok";
 }
 
-function normalizeRankId(v: unknown): string {
+function normalizeRankId(ranks: RankRow[], v: unknown): string {
   const s = str(v);
-  return s && VALID_RANK_IDS.has(s) ? s : "citoyen";
+  if (s && ranks.some((r) => r.id === s)) return s;
+  return ranks[0]?.id ?? "citoyen";
+}
+
+async function handleRanks(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/ranks — liste des rangs (points_required masqué si pas points.view/points.edit/manage_users)
+  if (!parts[2] && request.method === "GET") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+    const canViewPoints =
+      isSuper ||
+      permissions.has("points.view") ||
+      permissions.has("points.edit") ||
+      permissions.has("manage_users");
+
+    const ranks = await loadRanks(env);
+    return json(
+      ranks.map((r) => ({
+        ...r,
+        points_required: canViewPoints ? r.points_required : null,
+      })),
+    );
+  }
+
+  // POST /api/ranks — créer un rang
+  if (!parts[2] && request.method === "POST") {
+    const guard = await requirePermissionAny(env, request, [
+      "points.edit",
+      "manage_users",
+    ]);
+    if (guard instanceof Response) return guard;
+    const body = await readJsonBody(request);
+    const name = str(body.name);
+    if (!name) return json({ error: "Nom du rang manquant" }, 400);
+
+    const ranks = await loadRanks(env);
+    const sortOrder = num(body.sort_order) ?? ranks.length;
+    const pointsRequired = Math.max(0, num(body.points_required) ?? 0);
+    const missionsRequired = Math.max(0, num(body.missions_required) ?? 0);
+    const colorRaw = str(body.color) ?? "sky";
+    const color = VALID_RANK_COLORS.has(colorRaw) ? colorRaw : "sky";
+    const id = crypto.randomUUID();
+
+    await env.DB.prepare(
+      `INSERT INTO ranks
+         (id, sort_order, name, points_required, missions_required, extra_condition, unlocks, color)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        sortOrder,
+        name,
+        pointsRequired,
+        missionsRequired,
+        str(body.extra_condition),
+        str(body.unlocks),
+        color,
+      )
+      .run();
+
+    return json({ id });
+  }
+
+  // PATCH /api/ranks/:id — modifier un rang
+  if (parts[2] && request.method === "PATCH") {
+    const guard = await requirePermissionAny(env, request, [
+      "points.edit",
+      "manage_users",
+    ]);
+    if (guard instanceof Response) return guard;
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      `SELECT id, sort_order, name, points_required, missions_required,
+              extra_condition, unlocks, color
+         FROM ranks
+        WHERE id = ?`,
+    )
+      .bind(id)
+      .first<RankRow>();
+    if (!existing) return json({ error: "Rang inconnu" }, 404);
+
+    const body = await readJsonBody(request);
+    const nextName = str(body.name) ?? existing.name;
+    const nextSort =
+      body.sort_order !== undefined
+        ? (num(body.sort_order) ?? existing.sort_order)
+        : existing.sort_order;
+    const nextPoints =
+      body.points_required !== undefined
+        ? Math.max(0, num(body.points_required) ?? existing.points_required)
+        : existing.points_required;
+    const nextMissions =
+      body.missions_required !== undefined
+        ? Math.max(0, num(body.missions_required) ?? existing.missions_required)
+        : existing.missions_required;
+    const nextCondition =
+      body.extra_condition !== undefined
+        ? str(body.extra_condition)
+        : existing.extra_condition;
+    const nextUnlocks =
+      body.unlocks !== undefined ? str(body.unlocks) : existing.unlocks;
+    const colorRaw = str(body.color);
+    const nextColor =
+      colorRaw && VALID_RANK_COLORS.has(colorRaw) ? colorRaw : existing.color;
+
+    await env.DB.prepare(
+      `UPDATE ranks
+          SET sort_order        = ?,
+              name              = ?,
+              points_required   = ?,
+              missions_required = ?,
+              extra_condition   = ?,
+              unlocks           = ?,
+              color             = ?
+        WHERE id = ?`,
+    )
+      .bind(
+        nextSort,
+        nextName,
+        nextPoints,
+        nextMissions,
+        nextCondition,
+        nextUnlocks,
+        nextColor,
+        id,
+      )
+      .run();
+
+    return json({ ok: true });
+  }
+
+  // DELETE /api/ranks/:id — supprimer un rang (réaffecte les Skyborns au 1er rang restant)
+  if (parts[2] && request.method === "DELETE") {
+    const guard = await requirePermissionAny(env, request, [
+      "points.edit",
+      "manage_users",
+    ]);
+    if (guard instanceof Response) return guard;
+    const id = decodeURIComponent(parts[2]);
+    const ranks = await loadRanks(env);
+    if (ranks.length <= 1) {
+      return json({ error: "Impossible de supprimer le dernier rang." }, 400);
+    }
+    const fallback = ranks.find((r) => r.id !== id);
+    if (!fallback) return json({ error: "Rang inconnu" }, 404);
+
+    await env.DB.prepare("UPDATE citizens SET rank_id = ? WHERE rank_id = ?")
+      .bind(fallback.id, id)
+      .run();
+    await env.DB.prepare("UPDATE missions SET min_rank = ? WHERE min_rank = ?")
+      .bind(fallback.id, id)
+      .run();
+    await env.DB.prepare("DELETE FROM ranks WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
 }
 
 /* =========================================================
@@ -131,7 +373,8 @@ async function handleCitizens(
       guard.permissions.has("points.view") ||
       guard.permissions.has("points.edit");
 
-    const [rows, roleRows, missionRows] = await Promise.all([
+    const [ranks, rows, roleRows, missionRows] = await Promise.all([
+      loadRanks(env),
       env.DB.prepare(
         `SELECT id, name, title, rank_id, points, discord_id, notes, created_at, updated_at
            FROM citizens
@@ -174,7 +417,7 @@ async function handleCitizens(
 
     return json(
       (rows.results ?? []).map((c) => {
-        const rankId = normalizeRankId(c.rank_id);
+        const rankId = normalizeRankId(ranks, c.rank_id);
         const pts = c.points ?? 0;
         return {
           id: c.id,
@@ -188,7 +431,7 @@ async function handleCitizens(
           roles: c.discord_id ? (rolesByDiscord[c.discord_id] ?? []) : [],
           missions_completed: missionsByCitizen[c.id] ?? 0,
           points: canViewPoints ? pts : null,
-          rank_status: canViewPoints ? computeRankStatus(rankId, pts) : null,
+          rank_status: canViewPoints ? computeRankStatus(ranks, rankId, pts) : null,
         };
       }),
     );
@@ -201,9 +444,10 @@ async function handleCitizens(
     const body = await readJsonBody(request);
     const name = str(body.name);
     if (!name) return json({ error: "Nom manquant" }, 400);
+    const ranks = await loadRanks(env);
     const id = crypto.randomUUID();
     const now = Date.now();
-    const rankId = normalizeRankId(body.rank_id);
+    const rankId = normalizeRankId(ranks, body.rank_id);
     await env.DB.prepare(
       `INSERT INTO citizens (id, name, title, rank_id, points, discord_id, notes, created_at, updated_at)
        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
@@ -248,14 +492,15 @@ async function handleCitizens(
       .bind(id)
       .all();
 
-    const rankId = normalizeRankId(citizen.rank_id);
+    const ranks = await loadRanks(env);
+    const rankId = normalizeRankId(ranks, citizen.rank_id);
     const pts = citizen.points ?? 0;
 
     return json({
       citizen_id: citizen.id,
       rank_id: rankId,
       points: pts,
-      rank_status: computeRankStatus(rankId, pts),
+      rank_status: computeRankStatus(ranks, rankId, pts),
       history: history.results ?? [],
     });
   }
@@ -326,12 +571,13 @@ async function handleCitizens(
       )
       .run();
 
-    const rankId = normalizeRankId(citizen.rank_id);
+    const ranks = await loadRanks(env);
+    const rankId = normalizeRankId(ranks, citizen.rank_id);
     return json({
       points: newPoints,
       delta,
       rank_id: rankId,
-      rank_status: computeRankStatus(rankId, newPoints),
+      rank_status: computeRankStatus(ranks, rankId, newPoints),
     });
   }
 
@@ -354,9 +600,10 @@ async function handleCitizens(
       .first<{ id: string; rank_id: string | null }>();
     if (!existing) return json({ error: "Skyborn inconnu" }, 404);
 
+    const ranks = await loadRanks(env);
     const now = Date.now();
     if (isRankOnly) {
-      const rankId = normalizeRankId(body.rank_id);
+      const rankId = normalizeRankId(ranks, body.rank_id);
       await env.DB.prepare(
         "UPDATE citizens SET rank_id = ?, updated_at = ? WHERE id = ?",
       )
@@ -367,8 +614,8 @@ async function handleCitizens(
 
     const rankId =
       body.rank_id !== undefined
-        ? normalizeRankId(body.rank_id)
-        : normalizeRankId(existing.rank_id);
+        ? normalizeRankId(ranks, body.rank_id)
+        : normalizeRankId(ranks, existing.rank_id);
 
     await env.DB.prepare(
       `UPDATE citizens
@@ -494,7 +741,8 @@ async function handleMissions(
       .all<{ id: string }>();
     const myCitizenIds = new Set((myCitizensRes.results ?? []).map((c) => c.id));
 
-    const [missionsRes, assignRes] = await Promise.all([
+    const [ranks, missionsRes, assignRes] = await Promise.all([
+      loadRanks(env),
       env.DB.prepare(
         `SELECT id, title, description, points_reward, money_reward, min_rank,
                 is_custom, is_confidential, status, due_at, created_by,
@@ -545,7 +793,7 @@ async function handleMissions(
       (assigneesByMission[a.mission_id] ??= []).push({
         id: a.citizen_id,
         name: a.name,
-        rank_id: normalizeRankId(a.rank_id),
+        rank_id: normalizeRankId(ranks, a.rank_id),
       });
     }
 
@@ -569,7 +817,7 @@ async function handleMissions(
     return json(
       visible.map((m) => ({
         ...m,
-        min_rank: normalizeRankId(m.min_rank),
+        min_rank: normalizeRankId(ranks, m.min_rank),
         is_custom: m.is_custom === 1,
         is_confidential: m.is_confidential === 1,
         points_credited: m.points_credited === 1,
@@ -597,11 +845,12 @@ async function handleMissions(
       );
     }
 
+    const ranks = await loadRanks(env);
     const statusRaw = str(body.status) ?? "open";
     const status = VALID_MISSION_STATUSES.has(statusRaw) ? statusRaw : "open";
     const pointsReward = Math.max(0, num(body.points_reward) ?? 0);
     const moneyReward = Math.max(0, num(body.money_reward) ?? 0);
-    const minRank = normalizeRankId(body.min_rank);
+    const minRank = normalizeRankId(ranks, body.min_rank);
     const isCustom = body.is_custom ? 1 : 0;
     const dueAt = num(body.due_at);
     const id = crypto.randomUUID();
@@ -711,9 +960,10 @@ async function handleMissions(
       body.money_reward !== undefined
         ? Math.max(0, num(body.money_reward) ?? 0)
         : existing.money_reward;
+    const ranks = await loadRanks(env);
     const nextMinRank =
       body.min_rank !== undefined
-        ? normalizeRankId(body.min_rank)
+        ? normalizeRankId(ranks, body.min_rank)
         : existing.min_rank;
     const nextCustom =
       body.is_custom !== undefined ? (body.is_custom ? 1 : 0) : existing.is_custom;
@@ -1274,6 +1524,7 @@ async function handleSummary(
     };
   }
 
+  const ranks = await loadRanks(env);
   let rankAlerts: { eligible: number; demote: number } | null = null;
   if (canViewPoints) {
     const allC = await env.DB.prepare(
@@ -1282,14 +1533,20 @@ async function handleSummary(
     let eligible = 0;
     let demote = 0;
     for (const c of allC.results ?? []) {
-      const st = computeRankStatus(normalizeRankId(c.rank_id), c.points ?? 0);
+      const st = computeRankStatus(
+        ranks,
+        normalizeRankId(ranks, c.rank_id),
+        c.points ?? 0,
+      );
       if (st === "eligible") eligible++;
       else if (st === "demote") demote++;
     }
     rankAlerts = { eligible, demote };
   }
 
-  const myRankId = myCitizenRow ? normalizeRankId(myCitizenRow.rank_id) : null;
+  const myRankId = myCitizenRow
+    ? normalizeRankId(ranks, myCitizenRow.rank_id)
+    : null;
   const myPts = myCitizenRow?.points ?? 0;
 
   // Solde = (dons + gains) - dépenses, calculé seulement si le user voit TOUT
@@ -1316,7 +1573,7 @@ async function handleSummary(
             missions_completed: myMissionsCompleted,
             points: canViewPoints ? myPts : null,
             rank_status: canViewPoints
-              ? computeRankStatus(myRankId!, myPts)
+              ? computeRankStatus(ranks, myRankId!, myPts)
               : null,
           }
         : null,
@@ -1688,6 +1945,13 @@ async function ensureSchema(env: Env) {
        user_id TEXT NOT NULL, role_id TEXT NOT NULL, granted_at INTEGER NOT NULL,
        PRIMARY KEY (user_id, role_id)
      )`,
+    `CREATE TABLE IF NOT EXISTS ranks (
+       id TEXT PRIMARY KEY, sort_order INTEGER NOT NULL,
+       name TEXT NOT NULL, points_required INTEGER NOT NULL DEFAULT 0,
+       missions_required INTEGER NOT NULL DEFAULT 0,
+       extra_condition TEXT, unlocks TEXT,
+       color TEXT NOT NULL DEFAULT 'sky'
+     )`,
     `CREATE TABLE IF NOT EXISTS citizens (
        id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT,
        rank_id TEXT NOT NULL DEFAULT 'citoyen',
@@ -1748,6 +2012,31 @@ async function ensureSchema(env: Env) {
       await env.DB.prepare(a).run();
     } catch {
       // colonne déjà présente
+    }
+  }
+
+  // Seed initial des rangs par défaut si la table est vide
+  const rankCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM ranks").first<{
+    n: number;
+  }>();
+  if (!rankCount || rankCount.n === 0) {
+    for (const r of DEFAULT_RANKS) {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO ranks
+           (id, sort_order, name, points_required, missions_required, extra_condition, unlocks, color)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          r.id,
+          r.sort_order,
+          r.name,
+          r.points_required,
+          r.missions_required,
+          r.extra_condition,
+          r.unlocks,
+          r.color,
+        )
+        .run();
     }
   }
 }
