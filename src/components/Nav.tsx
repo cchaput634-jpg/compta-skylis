@@ -2,14 +2,17 @@ import {
   Coins,
   LayoutDashboard,
   LogOut,
+  Moon,
   ScrollText,
   Settings,
+  StickyNote,
+  Sun,
   Users as UsersIcon,
 } from "lucide-react";
 import logoEgg from "/logo.png";
 import type { DiscordUser } from "@/types";
 
-export type View = "dashboard" | "citizens" | "missions" | "economy";
+export type View = "dashboard" | "citizens" | "missions" | "notes" | "economy";
 
 interface Props {
   view: View;
@@ -18,6 +21,8 @@ interface Props {
   canManage: boolean;
   canSeeCitizens: boolean;
   canSeeEconomy: boolean;
+  dark: boolean;
+  onToggleDark: () => void;
   onOpenAdmin: () => void;
   onLogout: () => void;
 }
@@ -29,6 +34,8 @@ export function Nav({
   canManage,
   canSeeCitizens,
   canSeeEconomy,
+  dark,
+  onToggleDark,
   onOpenAdmin,
   onLogout,
 }: Props) {
@@ -74,6 +81,12 @@ export function Nav({
             icon={<ScrollText className="h-4 w-4" />}
             label="Missions"
           />
+          <TabBtn
+            active={view === "notes"}
+            onClick={() => onView("notes")}
+            icon={<StickyNote className="h-4 w-4" />}
+            label="Notes"
+          />
           {canSeeEconomy && (
             <TabBtn
               active={view === "economy"}
@@ -86,6 +99,16 @@ export function Nav({
 
         {/* User + actions */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleDark}
+            className="btn-ghost px-2.5"
+            title={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+            aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+          >
+            {dark ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
+          </button>
+
           <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/70 border border-sky-300/70 text-sm">
             {user.avatar ? (
               <img

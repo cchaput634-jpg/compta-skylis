@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================
    TRÉSOR DE SKYLIS — Nation du vent
@@ -311,3 +312,197 @@ body::before {
 .citizen-picker-item[data-active="true"] {
   background: rgba(240, 253, 252, 0.8);
 }
+
+/* ============================================================
+   POST-IT (Notes) — Clair & Sombre
+   ============================================================ */
+.sticky-note {
+  box-shadow:
+    0 10px 24px -12px rgba(15, 23, 42, 0.25),
+    0 2px 6px -2px rgba(15, 23, 42, 0.12);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.sticky-note:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 14px 28px -12px rgba(15, 23, 42, 0.32),
+    0 4px 8px -2px rgba(15, 23, 42, 0.16);
+}
+
+.note-amber   { background: linear-gradient(160deg, #fef9c3 0%, #fde68a 100%); border-color: #f59e0b80; color: #78350f; }
+.note-sky     { background: linear-gradient(160deg, #e0f2fe 0%, #bae6fd 100%); border-color: #0284c770; color: #0c4a6e; }
+.note-emerald { background: linear-gradient(160deg, #d1fae5 0%, #a7f3d0 100%); border-color: #05966970; color: #064e3b; }
+.note-rose    { background: linear-gradient(160deg, #ffe4e6 0%, #fecdd3 100%); border-color: #e11d4870; color: #881337; }
+.note-purple  { background: linear-gradient(160deg, #f3e8ff 0%, #e9d5ff 100%); border-color: #9333ea70; color: #581c87; }
+.note-slate   { background: linear-gradient(160deg, #f1f5f9 0%, #e2e8f0 100%); border-color: #64748b70; color: #1e293b; }
+
+/* ============================================================
+   THÈME SOMBRE — Nuit de Skylis (Turquoise profond & Or)
+   ============================================================ */
+html.dark {
+  color-scheme: dark;
+  --color-ink: #e2f6f4;
+  --color-ink-soft: #8bc7c1;
+}
+
+html.dark body {
+  background-color: #061316;
+  background-image:
+    radial-gradient(ellipse 60% 50% at 15% 10%,  rgba(20, 184, 166, 0.22), transparent 60%),
+    radial-gradient(ellipse 65% 55% at 90% 85%,  rgba(245, 158, 11, 0.14), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 50% 45%,  rgba(13, 148, 136, 0.12), transparent 70%),
+    linear-gradient(180deg, #061316 0%, #091d22 55%, #0a252b 100%);
+}
+
+html.dark .text-sky-gradient {
+  background: linear-gradient(180deg, #99f6ea 0%, #5eead4 55%, #2dd4bf 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+html.dark .text-gold-gradient {
+  background: linear-gradient(180deg, #fef08a 0%, #fbbf24 55%, #f59e0b 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+html.dark .card {
+  background: rgba(11, 31, 37, 0.86);
+  border-color: rgba(45, 212, 191, 0.26);
+  box-shadow:
+    0 12px 32px -12px rgba(0, 0, 0, 0.65),
+    0 2px 8px -2px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(94, 234, 212, 0.12);
+}
+
+html.dark .card-gold {
+  background: rgba(24, 26, 22, 0.88);
+  border-color: rgba(251, 191, 36, 0.35);
+  box-shadow:
+    0 12px 32px -12px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(253, 224, 71, 0.12);
+}
+
+html.dark .btn-ghost {
+  color: #ccfbf5;
+  background: rgba(15, 45, 52, 0.7);
+  border-color: rgba(45, 212, 191, 0.35);
+}
+html.dark .btn-ghost:hover {
+  background: rgba(20, 62, 70, 0.9);
+}
+
+html.dark .btn-danger {
+  color: #fca5a5;
+  background: rgba(127, 29, 29, 0.38);
+  border-color: rgba(248, 113, 113, 0.4);
+}
+html.dark .btn-danger:hover {
+  background: rgba(153, 27, 27, 0.55);
+}
+
+html.dark .input,
+html.dark .select,
+html.dark .textarea {
+  background: rgba(6, 20, 24, 0.85);
+  border-color: rgba(45, 212, 191, 0.32);
+  color: #e2f6f4;
+}
+html.dark .input::placeholder,
+html.dark .textarea::placeholder {
+  color: rgba(139, 199, 193, 0.55);
+}
+html.dark .select option {
+  background: #091d22;
+  color: #e2f6f4;
+}
+
+html.dark .label {
+  color: #5eead4;
+}
+
+html.dark .data-table th {
+  color: #99f6ea;
+  background: rgba(7, 25, 30, 0.85);
+  border-bottom-color: rgba(45, 212, 191, 0.28);
+}
+html.dark .data-table td {
+  border-bottom-color: rgba(45, 212, 191, 0.14);
+}
+html.dark .data-table tr:hover td {
+  background: rgba(20, 184, 166, 0.08);
+}
+
+html.dark .badge {
+  background: rgba(13, 148, 136, 0.24);
+  color: #99f6ea;
+  border-color: rgba(45, 212, 191, 0.4);
+}
+html.dark .badge-gold {
+  background: rgba(217, 119, 6, 0.22);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+html.dark .badge-super {
+  background: linear-gradient(90deg, rgba(217, 119, 6, 0.35), rgba(13, 148, 136, 0.35));
+  color: #fef08a;
+  border-color: rgba(251, 191, 36, 0.65);
+}
+
+html.dark .citizen-picker-pop {
+  background: #0a2026;
+  border-color: rgba(45, 212, 191, 0.4);
+  box-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.7);
+}
+html.dark .citizen-picker-item {
+  border-bottom-color: rgba(45, 212, 191, 0.14);
+}
+html.dark .citizen-picker-item:hover,
+html.dark .citizen-picker-item[data-active="true"] {
+  background: rgba(20, 184, 166, 0.18);
+}
+
+/* Harmonisation des utilitaires clairs dans les composants existants en mode sombre */
+html.dark .bg-white\/70,
+html.dark .bg-white\/75,
+html.dark .bg-white\/80,
+html.dark .bg-white\/60 {
+  background-color: rgba(10, 32, 38, 0.78) !important;
+}
+html.dark .bg-white {
+  background-color: #0b242a !important;
+}
+html.dark .bg-sky-50\/80,
+html.dark .bg-sky-50 {
+  background-color: rgba(13, 46, 54, 0.72) !important;
+}
+html.dark .bg-sky-100 {
+  background-color: rgba(17, 72, 82, 0.65) !important;
+}
+html.dark .border-sky-200,
+html.dark .border-sky-200\/80,
+html.dark .border-sky-200\/70,
+html.dark .border-sky-200\/60,
+html.dark .border-sky-300\/70 {
+  border-color: rgba(45, 212, 191, 0.24) !important;
+}
+html.dark .text-sky-900,
+html.dark .text-sky-800 {
+  color: #ccfbf5 !important;
+}
+html.dark .text-sky-700 {
+  color: #5eead4 !important;
+}
+html.dark .text-gold-700 {
+  color: #fbbf24 !important;
+}
+
+/* Post-it en mode sombre */
+html.dark .note-amber   { background: linear-gradient(160deg, rgba(120, 53, 15, 0.62) 0%, rgba(146, 64, 14, 0.5) 100%); border-color: rgba(251, 191, 36, 0.45); color: #fef3c7; }
+html.dark .note-sky     { background: linear-gradient(160deg, rgba(12, 74, 110, 0.62) 0%, rgba(7, 89, 133, 0.5) 100%); border-color: rgba(56, 189, 248, 0.45); color: #e0f2fe; }
+html.dark .note-emerald { background: linear-gradient(160deg, rgba(6, 78, 59, 0.62) 0%, rgba(6, 95, 70, 0.5) 100%); border-color: rgba(52, 211, 153, 0.45); color: #d1fae5; }
+html.dark .note-rose    { background: linear-gradient(160deg, rgba(136, 19, 55, 0.62) 0%, rgba(159, 18, 57, 0.5) 100%); border-color: rgba(251, 113, 133, 0.45); color: #ffe4e6; }
+html.dark .note-purple  { background: linear-gradient(160deg, rgba(88, 28, 135, 0.62) 0%, rgba(107, 33, 168, 0.5) 100%); border-color: rgba(192, 132, 252, 0.45); color: #f3e8ff; }
+html.dark .note-slate   { background: linear-gradient(160deg, rgba(30, 41, 59, 0.78) 0%, rgba(51, 65, 85, 0.62) 100%); border-color: rgba(148, 163, 184, 0.4); color: #f1f5f9; }

@@ -12,6 +12,9 @@ import type {
   MeResponse,
   Mission,
   MissionStatus,
+  NoteColor,
+  NoteItem,
+  NoteScope,
   RankStatus,
   Role,
   Summary,
@@ -280,6 +283,54 @@ export async function updateMission(
 
 export async function deleteMission(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/missions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/* ===== Notes (Post-it) ===== */
+
+export async function fetchNotes(): Promise<NoteItem[]> {
+  return (await apiJson<NoteItem[]>("/api/notes")) ?? [];
+}
+
+export async function createNote(data: {
+  scope: NoteScope;
+  title: string;
+  content?: string;
+  color?: NoteColor;
+  pinned?: boolean;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/notes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateNote(
+  id: string,
+  patch: {
+    scope?: NoteScope;
+    title?: string;
+    content?: string | null;
+    color?: NoteColor;
+    pinned?: boolean;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/notes/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteNote(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/notes/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

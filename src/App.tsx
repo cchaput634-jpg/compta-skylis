@@ -8,14 +8,38 @@ import { Nav, type View } from "@/components/Nav";
 import { Dashboard } from "@/components/Dashboard";
 import { CitizensPage } from "@/components/CitizensPage";
 import { MissionsPage } from "@/components/MissionsPage";
+import { NotesPage } from "@/components/NotesPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
+
+const THEME_STORAGE_KEY = "skylis-theme";
+
+function readInitialDark(): boolean {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light") return false;
+    if (saved === "dark") return true;
+  } catch {
+    // ignore storage errors
+  }
+  return true; // thème sombre par défaut
+}
 
 export function App() {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [ranks, setRanks] = useState<RankInfo[]>([...DEFAULT_RANKS]);
   const [view, setView] = useState<View>("dashboard");
   const [adminOpen, setAdminOpen] = useState(false);
+  const [dark, setDark] = useState<boolean>(readInitialDark);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, dark ? "dark" : "light");
+    } catch {
+      // ignore
+    }
+  }, [dark]);
 
   const refreshRanks = useCallback(async () => {
     const list = await fetchRanks();
@@ -52,6 +76,9 @@ export function App() {
   const canManageMissions = can("missions.manage");
   const canViewAllMissions = can("missions.view") || canManageMissions;
   const canConfidentialMissions = can("missions.confidential");
+  const canEditNationNotes = can("notes.nation.edit");
+  const canEditCouncilNotes = can("notes.council.edit");
+  const canViewCouncilNotes = can("notes.council.view") || canEditCouncilNotes;
   const canSeeDonations = can("donations.view") || can("donations.edit");
   const canSeeGains = can("gains.view") || can("gains.edit");
   const canSeeExpenses = can("expenses.view") || can("expenses.edit");
@@ -76,6 +103,8 @@ export function App() {
         canManage={me.isSuper || can("manage_users")}
         canSeeCitizens={canSeeCitizens}
         canSeeEconomy={canSeeEconomy}
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
         onOpenAdmin={() => setAdminOpen(true)}
         onLogout={handleLogout}
       />
@@ -109,6 +138,13 @@ export function App() {
             canManage={canManageMissions}
             canConfidential={canConfidentialMissions}
             canViewPoints={canViewPoints}
+          />
+        )}
+        {view === "notes" && (
+          <NotesPage
+            canEditNation={canEditNationNotes}
+            canViewCouncil={canViewCouncilNotes}
+            canEditCouncil={canEditCouncilNotes}
           />
         )}
         {view === "economy" && canSeeEconomy && (

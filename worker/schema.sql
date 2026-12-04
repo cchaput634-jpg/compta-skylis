@@ -119,6 +119,22 @@ CREATE TABLE IF NOT EXISTS mission_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_mission_assignments_citizen ON mission_assignments(citizen_id);
 
+/* ===== Notes (Post-it Nation & Haut Conseil) ===== */
+CREATE TABLE IF NOT EXISTS notes (
+  id              TEXT PRIMARY KEY,
+  scope           TEXT NOT NULL DEFAULT 'nation', -- 'nation' | 'council'
+  title           TEXT NOT NULL,
+  content         TEXT,
+  color           TEXT NOT NULL DEFAULT 'amber',
+  pinned          INTEGER NOT NULL DEFAULT 0,
+  created_by      TEXT NOT NULL,
+  created_by_name TEXT,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_scope ON notes(scope, pinned DESC, updated_at DESC);
+
 /* ===== Dons (entrées) ===== */
 CREATE TABLE IF NOT EXISTS donations (
   id            TEXT PRIMARY KEY,

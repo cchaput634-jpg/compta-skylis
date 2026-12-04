@@ -56,6 +56,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "ranks") return handleRanks(request, env, parts);
   if (section === "citizens") return handleCitizens(request, env, parts);
   if (section === "missions") return handleMissions(request, env, parts);
+  if (section === "notes") return handleNotes(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
   if (section === "expenses") return handleExpenses(request, env, parts);
@@ -1066,6 +1067,207 @@ async function handleMissions(
 }
 
 /* =========================================================
+   NOTES (Post-it Nation & Haut Conseil)
+   ========================================================= */
+
+const VALID_NOTE_SCOPES = new Set(["nation", "council"]);
+const VALID_NOTE_COLORS = new Set([
+  "amber",
+  "sky",
+  "emerald",
+  "rose",
+  "purple",
+  "slate",
+]);
+
+async function handleNotes(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/notes — retourne les notes Nation (pour tous) + Haut Conseil (si autorisé)
+  if (!parts[2] && request.method === "GET") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+    const canViewCouncil =
+      isSuper ||
+      permissions.has("notes.council.view") ||
+      permissions.has("notes.council.edit");
+
+    const rows = canViewCouncil
+      ? await env.DB.prepare(
+          `SELECT id, scope, title, content, color, pinned,
+                  created_by, created_by_name, created_at, updated_at
+             FROM notes
+            ORDER BY pinned DESC, updated_at DESC`,
+        ).all()
+      : await env.DB.prepare(
+          `SELECT id, scope, title, content, color, pinned,
+                  created_by, created_by_name, created_at, updated_at
+             FROM notes
+            WHERE scope = 'nation'
+            ORDER BY pinned DESC, updated_at DESC`,
+        ).all();
+
+    return json(
+      (rows.results ?? []).map((n: Record<string, unknown>) => ({
+        ...n,
+        pinned: n.pinned === 1,
+      })),
+    );
+  }
+
+  // POST /api/notes — créer un post-it
+  if (!parts[2] && request.method === "POST") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+
+    const body = await readJsonBody(request);
+    const scopeRaw = str(body.scope) ?? "nation";
+    const scope = VALID_NOTE_SCOPES.has(scopeRaw) ? scopeRaw : "nation";
+
+    if (scope === "council") {
+      if (!isSuper && !permissions.has("notes.council.edit")) {
+        return json({ error: "Permission insuffisante pour les notes du Haut Conseil." }, 403);
+      }
+    } else {
+      if (!isSuper && !permissions.has("notes.nation.edit")) {
+        return json({ error: "Permission insuffisante pour créer une note de la Nation." }, 403);
+      }
+    }
+
+    const title = str(body.title);
+    if (!title) return json({ error: "Titre manquant" }, 400);
+
+    const colorRaw = str(body.color) ?? "amber";
+    const color = VALID_NOTE_COLORS.has(colorRaw) ? colorRaw : "amber";
+    const pinned = body.pinned ? 1 : 0;
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO notes
+         (id, scope, title, content, color, pinned, created_by, created_by_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        scope,
+        title,
+        str(body.content),
+        color,
+        pinned,
+        user.discord_id,
+        user.username,
+        now,
+        now,
+      )
+      .run();
+
+    return json({ id });
+  }
+
+  // PATCH /api/notes/:id — modifier un post-it (ou basculer pinned)
+  if (parts[2] && request.method === "PATCH") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      `SELECT id, scope, title, content, color, pinned FROM notes WHERE id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        scope: string;
+        title: string;
+        content: string | null;
+        color: string;
+        pinned: number;
+      }>();
+    if (!existing) return json({ error: "Note inconnue" }, 404);
+
+    const body = await readJsonBody(request);
+    const nextScopeRaw = str(body.scope);
+    const nextScope =
+      nextScopeRaw && VALID_NOTE_SCOPES.has(nextScopeRaw)
+        ? nextScopeRaw
+        : existing.scope;
+
+    const needsCouncil = existing.scope === "council" || nextScope === "council";
+    const needsNation = existing.scope === "nation" || nextScope === "nation";
+    if (needsCouncil && !isSuper && !permissions.has("notes.council.edit")) {
+      return json({ error: "Permission insuffisante pour les notes du Haut Conseil." }, 403);
+    }
+    if (needsNation && !isSuper && !permissions.has("notes.nation.edit")) {
+      return json({ error: "Permission insuffisante pour les notes de la Nation." }, 403);
+    }
+
+    const nextTitle = str(body.title) ?? existing.title;
+    const nextContent =
+      body.content !== undefined ? str(body.content) : existing.content;
+    const colorRaw = str(body.color);
+    const nextColor =
+      colorRaw && VALID_NOTE_COLORS.has(colorRaw) ? colorRaw : existing.color;
+    const nextPinned =
+      body.pinned !== undefined ? (body.pinned ? 1 : 0) : existing.pinned;
+
+    await env.DB.prepare(
+      `UPDATE notes
+          SET scope      = ?,
+              title      = ?,
+              content    = ?,
+              color      = ?,
+              pinned     = ?,
+              updated_at = ?
+        WHERE id = ?`,
+    )
+      .bind(nextScope, nextTitle, nextContent, nextColor, nextPinned, Date.now(), id)
+      .run();
+
+    return json({ ok: true });
+  }
+
+  // DELETE /api/notes/:id — supprimer un post-it
+  if (parts[2] && request.method === "DELETE") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      "SELECT id, scope FROM notes WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; scope: string }>();
+    if (!existing) return json({ error: "Note inconnue" }, 404);
+
+    if (
+      existing.scope === "council" &&
+      !isSuper &&
+      !permissions.has("notes.council.edit")
+    ) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+    if (
+      existing.scope === "nation" &&
+      !isSuper &&
+      !permissions.has("notes.nation.edit")
+    ) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    await env.DB.prepare("DELETE FROM notes WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
    DONS
    ========================================================= */
 
@@ -1982,6 +2184,14 @@ async function ensureSchema(env: Env) {
        mission_id TEXT NOT NULL, citizen_id TEXT NOT NULL,
        assigned_at INTEGER NOT NULL,
        PRIMARY KEY (mission_id, citizen_id)
+     )`,
+    `CREATE TABLE IF NOT EXISTS notes (
+       id TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'nation',
+       title TEXT NOT NULL, content TEXT,
+       color TEXT NOT NULL DEFAULT 'amber',
+       pinned INTEGER NOT NULL DEFAULT 0,
+       created_by TEXT NOT NULL, created_by_name TEXT,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
     `CREATE TABLE IF NOT EXISTS donations (
        id TEXT PRIMARY KEY, citizen_id TEXT, citizen_label TEXT,

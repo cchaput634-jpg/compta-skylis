@@ -18,6 +18,9 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "missions.view": "Voir toutes les missions (hors confidentielles)",
   "missions.manage": "Créer / modifier / valider les missions",
   "missions.confidential": "Voir & gérer les missions confidentielles",
+  "notes.nation.edit": "Créer / modifier les notes de la Nation",
+  "notes.council.view": "Voir les notes du Haut Conseil",
+  "notes.council.edit": "Créer / modifier les notes du Haut Conseil",
   "donations.view": "Voir les dons",
   "donations.edit": "Enregistrer / modifier les dons",
   "gains.view": "Voir les gains",
@@ -45,6 +48,14 @@ export const PERMISSION_GROUPS: Array<{
       { key: "missions.view" },
       { key: "missions.manage" },
       { key: "missions.confidential" },
+    ],
+  },
+  {
+    title: "Notes (Post-it)",
+    perms: [
+      { key: "notes.nation.edit" },
+      { key: "notes.council.view" },
+      { key: "notes.council.edit" },
     ],
   },
   {

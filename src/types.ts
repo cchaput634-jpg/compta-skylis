@@ -93,6 +93,22 @@ export interface Mission {
   assignees: MissionAssignee[];
 }
 
+export type NoteScope = "nation" | "council";
+export type NoteColor = "amber" | "sky" | "emerald" | "rose" | "purple" | "slate";
+
+export interface NoteItem {
+  id: string;
+  scope: NoteScope;
+  title: string;
+  content: string | null;
+  color: NoteColor;
+  pinned: boolean;
+  created_by: string;
+  created_by_name: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface Donation {
   id: string;
   citizen_id: string | null;
@@ -179,6 +195,9 @@ export type PermissionKey =
   | "missions.view"
   | "missions.manage"
   | "missions.confidential"
+  | "notes.nation.edit"
+  | "notes.council.view"
+  | "notes.council.edit"
   | "donations.view"
   | "donations.edit"
   | "gains.view"
