@@ -1016,6 +1016,9 @@ async function setSetting(env: Env, key: string, value: string | null) {
     .run();
 }
 
+const DEFAULT_MISSIONS_WEBHOOK =
+  "https://discord.com/api/webhooks/1578456942064566392/KDs5QNX2pjo9VZYbASegY5HzY2crJAJioGRhWRO4dI_J_PWJ2q-onOndYcrAL3qFFm12";
+
 async function sendFreeMissionDiscordWebhook(
   env: Env,
   mission: {
@@ -1027,7 +1030,9 @@ async function sendFreeMissionDiscordWebhook(
   },
   originUrl: string,
 ): Promise<boolean> {
-  const webhookUrl = await getSetting(env, "discord_webhook_missions");
+  const webhookUrl =
+    (await getSetting(env, "discord_webhook_missions")) ||
+    DEFAULT_MISSIONS_WEBHOOK;
   if (!webhookUrl) return false;
   const ping = await getSetting(env, "discord_webhook_missions_ping");
 
@@ -2780,10 +2785,11 @@ async function handleAdmin(
   // --- Discord Webhooks ---
   if (parts[2] === "discord") {
     if (!parts[3] && request.method === "GET") {
-      const [url, ping] = await Promise.all([
+      const [storedUrl, ping] = await Promise.all([
         getSetting(env, "discord_webhook_missions"),
         getSetting(env, "discord_webhook_missions_ping"),
       ]);
+      const url = storedUrl || DEFAULT_MISSIONS_WEBHOOK;
       return json({
         missions_configured: Boolean(url),
         missions_hint: url ? `…${url.slice(-10)}` : null,
