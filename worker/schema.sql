@@ -119,6 +119,28 @@ CREATE TABLE IF NOT EXISTS mission_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_mission_assignments_citizen ON mission_assignments(citizen_id);
 
+/* ===== Rapports des Nébuleuses (milice) ===== */
+CREATE TABLE IF NOT EXISTS reports (
+  id              TEXT PRIMARY KEY,
+  category        TEXT NOT NULL DEFAULT 'situation', -- 'mission' | 'incident' | 'situation'
+  severity        TEXT NOT NULL DEFAULT 'normal',    -- 'low' | 'normal' | 'high' | 'critical'
+  status          TEXT NOT NULL DEFAULT 'open',      -- 'open' | 'reviewed' | 'closed'
+  title           TEXT NOT NULL,
+  location        TEXT,
+  occurred_at     INTEGER NOT NULL,
+  content         TEXT NOT NULL,
+  mission_id      TEXT,                              -- lien optionnel vers une mission
+  is_confidential INTEGER NOT NULL DEFAULT 0,
+  author_id       TEXT NOT NULL,
+  author_name     TEXT,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  FOREIGN KEY (mission_id) REFERENCES missions(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reports_category ON reports(category);
+
 /* ===== Notes (Post-it Nation & Haut Conseil) ===== */
 CREATE TABLE IF NOT EXISTS notes (
   id              TEXT PRIMARY KEY,

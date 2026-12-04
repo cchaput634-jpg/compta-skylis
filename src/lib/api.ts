@@ -16,6 +16,10 @@ import type {
   NoteItem,
   NoteScope,
   RankStatus,
+  ReportCategory,
+  ReportItem,
+  ReportSeverity,
+  ReportStatus,
   Role,
   Summary,
   TopDonor,
@@ -335,6 +339,61 @@ export async function updateNote(
 
 export async function deleteNote(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/notes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/* ===== Rapports des Nébuleuses ===== */
+
+export async function fetchReports(): Promise<ReportItem[]> {
+  return (await apiJson<ReportItem[]>("/api/reports")) ?? [];
+}
+
+export async function createReport(data: {
+  category: ReportCategory;
+  severity: ReportSeverity;
+  title: string;
+  location?: string;
+  occurred_at?: number;
+  content: string;
+  mission_id?: string | null;
+  is_confidential?: boolean;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/reports", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateReport(
+  id: string,
+  patch: {
+    category?: ReportCategory;
+    severity?: ReportSeverity;
+    status?: ReportStatus;
+    title?: string;
+    location?: string | null;
+    occurred_at?: number;
+    content?: string;
+    mission_id?: string | null;
+    is_confidential?: boolean;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/reports/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteReport(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/reports/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

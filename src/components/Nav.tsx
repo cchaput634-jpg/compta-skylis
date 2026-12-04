@@ -5,6 +5,7 @@ import {
   Moon,
   ScrollText,
   Settings,
+  ShieldAlert,
   StickyNote,
   Sun,
   Users as UsersIcon,
@@ -12,7 +13,13 @@ import {
 import logoEgg from "/logo.png";
 import type { DiscordUser } from "@/types";
 
-export type View = "dashboard" | "citizens" | "missions" | "notes" | "economy";
+export type View =
+  | "dashboard"
+  | "citizens"
+  | "missions"
+  | "reports"
+  | "notes"
+  | "economy";
 
 interface Props {
   view: View;
@@ -20,6 +27,7 @@ interface Props {
   user: DiscordUser;
   canManage: boolean;
   canSeeCitizens: boolean;
+  canSeeReports: boolean;
   canSeeEconomy: boolean;
   dark: boolean;
   onToggleDark: () => void;
@@ -33,6 +41,7 @@ export function Nav({
   user,
   canManage,
   canSeeCitizens,
+  canSeeReports,
   canSeeEconomy,
   dark,
   onToggleDark,
@@ -81,6 +90,14 @@ export function Nav({
             icon={<ScrollText className="h-4 w-4" />}
             label="Missions"
           />
+          {canSeeReports && (
+            <TabBtn
+              active={view === "reports"}
+              onClick={() => onView("reports")}
+              icon={<ShieldAlert className="h-4 w-4" />}
+              label="Rapports"
+            />
+          )}
           <TabBtn
             active={view === "notes"}
             onClick={() => onView("notes")}

@@ -18,6 +18,10 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "missions.view": "Voir toutes les missions (hors confidentielles)",
   "missions.manage": "Créer / modifier / valider les missions",
   "missions.confidential": "Voir & gérer les missions confidentielles",
+  "reports.view": "Voir les rapports des Nébuleuses",
+  "reports.create": "Rédiger un rapport (et éditer les siens)",
+  "reports.manage": "Gérer / classer / supprimer tous les rapports",
+  "reports.confidential": "Voir & rédiger les rapports confidentiels",
   "notes.nation.edit": "Créer / modifier les notes de la Nation",
   "notes.council.view": "Voir les notes du Haut Conseil",
   "notes.council.edit": "Créer / modifier les notes du Haut Conseil",
@@ -48,6 +52,15 @@ export const PERMISSION_GROUPS: Array<{
       { key: "missions.view" },
       { key: "missions.manage" },
       { key: "missions.confidential" },
+    ],
+  },
+  {
+    title: "Rapports (Nébuleuses)",
+    perms: [
+      { key: "reports.view" },
+      { key: "reports.create" },
+      { key: "reports.manage" },
+      { key: "reports.confidential" },
     ],
   },
   {

@@ -93,6 +93,28 @@ export interface Mission {
   assignees: MissionAssignee[];
 }
 
+export type ReportCategory = "mission" | "incident" | "situation";
+export type ReportSeverity = "low" | "normal" | "high" | "critical";
+export type ReportStatus = "open" | "reviewed" | "closed";
+
+export interface ReportItem {
+  id: string;
+  category: ReportCategory;
+  severity: ReportSeverity;
+  status: ReportStatus;
+  title: string;
+  location: string | null;
+  occurred_at: number;
+  content: string;
+  mission_id: string | null;
+  mission_title: string | null;
+  is_confidential: boolean;
+  author_id: string;
+  author_name: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 export type NoteScope = "nation" | "council";
 export type NoteColor = "amber" | "sky" | "emerald" | "rose" | "purple" | "slate";
 
@@ -197,6 +219,10 @@ export type PermissionKey =
   | "missions.view"
   | "missions.manage"
   | "missions.confidential"
+  | "reports.view"
+  | "reports.create"
+  | "reports.manage"
+  | "reports.confidential"
   | "notes.nation.edit"
   | "notes.council.view"
   | "notes.council.edit"

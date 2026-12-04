@@ -8,6 +8,7 @@ import { Nav, type View } from "@/components/Nav";
 import { Dashboard } from "@/components/Dashboard";
 import { CitizensPage } from "@/components/CitizensPage";
 import { MissionsPage } from "@/components/MissionsPage";
+import { ReportsPage } from "@/components/ReportsPage";
 import { NotesPage } from "@/components/NotesPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
@@ -76,6 +77,11 @@ export function App() {
   const canManageMissions = can("missions.manage");
   const canViewAllMissions = can("missions.view") || canManageMissions;
   const canConfidentialMissions = can("missions.confidential");
+  const canCreateReports = can("reports.create");
+  const canManageReports = can("reports.manage");
+  const canSeeReports =
+    can("reports.view") || canCreateReports || canManageReports;
+  const canConfidentialReports = can("reports.confidential");
   const canEditNationNotes = can("notes.nation.edit");
   const canEditCouncilNotes = can("notes.council.edit");
   const canViewCouncilNotes = can("notes.council.view") || canEditCouncilNotes;
@@ -92,6 +98,7 @@ export function App() {
 
   // Si la vue courante devient invisible après changement de rôle, bascule
   if (view === "citizens" && !canSeeCitizens) setView("dashboard");
+  if (view === "reports" && !canSeeReports) setView("dashboard");
   if (view === "economy" && !canSeeEconomy) setView("dashboard");
 
   return (
@@ -102,6 +109,7 @@ export function App() {
         user={me.user}
         canManage={me.isSuper || can("manage_users")}
         canSeeCitizens={canSeeCitizens}
+        canSeeReports={canSeeReports}
         canSeeEconomy={canSeeEconomy}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
@@ -138,6 +146,14 @@ export function App() {
             canManage={canManageMissions}
             canConfidential={canConfidentialMissions}
             canViewPoints={canViewPoints}
+          />
+        )}
+        {view === "reports" && canSeeReports && (
+          <ReportsPage
+            currentUserId={me.user.discord_id}
+            canCreate={canCreateReports}
+            canManage={canManageReports}
+            canConfidential={canConfidentialReports}
           />
         )}
         {view === "notes" && (

@@ -56,6 +56,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "ranks") return handleRanks(request, env, parts);
   if (section === "citizens") return handleCitizens(request, env, parts);
   if (section === "missions") return handleMissions(request, env, parts);
+  if (section === "reports") return handleReports(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
@@ -483,11 +484,13 @@ async function handleCitizens(
     if (!citizen) return json({ error: "Skyborn inconnu" }, 404);
 
     const history = await env.DB.prepare(
-      `SELECT id, citizen_id, delta, balance_after, reason, mission_id,
-              created_by, created_by_name, created_at
-         FROM point_history
-        WHERE citizen_id = ?
-        ORDER BY created_at DESC
+      `SELECT ph.id, ph.citizen_id, ph.delta, ph.balance_after, ph.reason, ph.mission_id,
+              ph.created_by, COALESCE(actor.name, ph.created_by_name) AS created_by_name,
+              ph.created_at
+         FROM point_history ph
+         LEFT JOIN citizens actor ON actor.discord_id = ph.created_by
+        WHERE ph.citizen_id = ?
+        ORDER BY ph.created_at DESC
         LIMIT 200`,
     )
       .bind(id)
@@ -1067,6 +1070,277 @@ async function handleMissions(
 }
 
 /* =========================================================
+   RAPPORTS DES NÉBULEUSES (milice)
+   ========================================================= */
+
+const VALID_REPORT_CATEGORIES = new Set(["mission", "incident", "situation"]);
+const VALID_REPORT_SEVERITIES = new Set(["low", "normal", "high", "critical"]);
+const VALID_REPORT_STATUSES = new Set(["open", "reviewed", "closed"]);
+
+async function handleReports(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/reports
+  if (!parts[2] && request.method === "GET") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.view",
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("reports.confidential");
+
+    const rows = await env.DB.prepare(
+      `SELECT r.id, r.category, r.severity, r.status, r.title, r.location,
+              r.occurred_at, r.content, r.mission_id, r.is_confidential,
+              r.author_id, COALESCE(author.name, r.author_name) AS author_name,
+              r.created_at, r.updated_at,
+              m.title AS mission_title
+         FROM reports r
+         LEFT JOIN missions m ON m.id = r.mission_id
+         LEFT JOIN citizens author ON author.discord_id = r.author_id
+        ORDER BY
+          CASE r.status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 ELSE 2 END,
+          r.occurred_at DESC,
+          r.created_at DESC`,
+    ).all<{
+      id: string;
+      category: string;
+      severity: string;
+      status: string;
+      title: string;
+      location: string | null;
+      occurred_at: number;
+      content: string;
+      mission_id: string | null;
+      is_confidential: number;
+      author_id: string;
+      author_name: string | null;
+      created_at: number;
+      updated_at: number;
+      mission_title: string | null;
+    }>();
+
+    const visible = (rows.results ?? []).filter((r) => {
+      if (r.is_confidential === 1 && !canConfidential && r.author_id !== guard.user.discord_id) {
+        return false;
+      }
+      return true;
+    });
+
+    return json(
+      visible.map((r) => ({
+        ...r,
+        is_confidential: r.is_confidential === 1,
+      })),
+    );
+  }
+
+  // POST /api/reports
+  if (!parts[2] && request.method === "POST") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const body = await readJsonBody(request);
+    const title = str(body.title);
+    const content = str(body.content);
+    if (!title) return json({ error: "Titre du rapport manquant" }, 400);
+    if (!content) return json({ error: "Contenu du rapport manquant" }, 400);
+
+    const isConfidential = body.is_confidential ? 1 : 0;
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("reports.confidential");
+    if (isConfidential === 1 && !canConfidential) {
+      return json(
+        { error: "Permission insuffisante pour créer un rapport confidentiel." },
+        403,
+      );
+    }
+
+    const catRaw = str(body.category) ?? "situation";
+    const category = VALID_REPORT_CATEGORIES.has(catRaw) ? catRaw : "situation";
+    const sevRaw = str(body.severity) ?? "normal";
+    const severity = VALID_REPORT_SEVERITIES.has(sevRaw) ? sevRaw : "normal";
+    const occurredAt = num(body.occurred_at) ?? Date.now();
+    const missionId = str(body.mission_id);
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO reports
+         (id, category, severity, status, title, location, occurred_at, content,
+          mission_id, is_confidential, author_id, author_name, created_at, updated_at)
+       VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        category,
+        severity,
+        title,
+        str(body.location),
+        occurredAt,
+        content,
+        missionId,
+        isConfidential,
+        guard.user.discord_id,
+        guard.user.username,
+        now,
+        now,
+      )
+      .run();
+
+    return json({ id });
+  }
+
+  // PATCH /api/reports/:id
+  if (parts[2] && request.method === "PATCH") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      `SELECT id, category, severity, status, title, location, occurred_at,
+              content, mission_id, is_confidential, author_id
+         FROM reports
+        WHERE id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        category: string;
+        severity: string;
+        status: string;
+        title: string;
+        location: string | null;
+        occurred_at: number;
+        content: string;
+        mission_id: string | null;
+        is_confidential: number;
+        author_id: string;
+      }>();
+    if (!existing) return json({ error: "Rapport inconnu" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("reports.manage");
+    const isAuthor = existing.author_id === guard.user.discord_id;
+    if (!canManage && !isAuthor) {
+      return json({ error: "Tu ne peux modifier que tes propres rapports." }, 403);
+    }
+
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("reports.confidential");
+    const body = await readJsonBody(request);
+    const nextConfidential =
+      body.is_confidential !== undefined
+        ? body.is_confidential
+          ? 1
+          : 0
+        : existing.is_confidential;
+    if (
+      (existing.is_confidential === 1 || nextConfidential === 1) &&
+      !canConfidential &&
+      !isAuthor
+    ) {
+      return json({ error: "Accès refusé aux rapports confidentiels." }, 403);
+    }
+
+    const catRaw = str(body.category);
+    const nextCategory =
+      catRaw && VALID_REPORT_CATEGORIES.has(catRaw) ? catRaw : existing.category;
+    const sevRaw = str(body.severity);
+    const nextSeverity =
+      sevRaw && VALID_REPORT_SEVERITIES.has(sevRaw) ? sevRaw : existing.severity;
+    const stRaw = str(body.status);
+    const nextStatus =
+      stRaw && VALID_REPORT_STATUSES.has(stRaw) && canManage
+        ? stRaw
+        : existing.status;
+
+    const nextTitle = str(body.title) ?? existing.title;
+    const nextLocation =
+      body.location !== undefined ? str(body.location) : existing.location;
+    const nextOccurred =
+      body.occurred_at !== undefined
+        ? (num(body.occurred_at) ?? existing.occurred_at)
+        : existing.occurred_at;
+    const nextContent =
+      body.content !== undefined
+        ? (str(body.content) ?? existing.content)
+        : existing.content;
+    const nextMissionId =
+      body.mission_id !== undefined ? str(body.mission_id) : existing.mission_id;
+
+    await env.DB.prepare(
+      `UPDATE reports
+          SET category        = ?,
+              severity        = ?,
+              status          = ?,
+              title           = ?,
+              location        = ?,
+              occurred_at     = ?,
+              content         = ?,
+              mission_id      = ?,
+              is_confidential = ?,
+              updated_at      = ?
+        WHERE id = ?`,
+    )
+      .bind(
+        nextCategory,
+        nextSeverity,
+        nextStatus,
+        nextTitle,
+        nextLocation,
+        nextOccurred,
+        nextContent,
+        nextMissionId,
+        nextConfidential,
+        Date.now(),
+        id,
+      )
+      .run();
+
+    return json({ ok: true });
+  }
+
+  // DELETE /api/reports/:id
+  if (parts[2] && request.method === "DELETE") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      "SELECT id, author_id, is_confidential FROM reports WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; author_id: string; is_confidential: number }>();
+    if (!existing) return json({ error: "Rapport inconnu" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("reports.manage");
+    const isAuthor = existing.author_id === guard.user.discord_id;
+    if (!canManage && !isAuthor) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    await env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
    NOTES (Post-it Nation & Haut Conseil)
    ========================================================= */
 
@@ -1097,17 +1371,21 @@ async function handleNotes(
 
     const rows = canViewCouncil
       ? await env.DB.prepare(
-          `SELECT id, scope, title, content, color, pinned, pos_x, pos_y,
-                  created_by, created_by_name, created_at, updated_at
-             FROM notes
-            ORDER BY pinned DESC, updated_at DESC`,
+          `SELECT n.id, n.scope, n.title, n.content, n.color, n.pinned, n.pos_x, n.pos_y,
+                  n.created_by, COALESCE(c.name, n.created_by_name) AS created_by_name,
+                  n.created_at, n.updated_at
+             FROM notes n
+             LEFT JOIN citizens c ON c.discord_id = n.created_by
+            ORDER BY n.pinned DESC, n.updated_at DESC`,
         ).all()
       : await env.DB.prepare(
-          `SELECT id, scope, title, content, color, pinned, pos_x, pos_y,
-                  created_by, created_by_name, created_at, updated_at
-             FROM notes
-            WHERE scope = 'nation'
-            ORDER BY pinned DESC, updated_at DESC`,
+          `SELECT n.id, n.scope, n.title, n.content, n.color, n.pinned, n.pos_x, n.pos_y,
+                  n.created_by, COALESCE(c.name, n.created_by_name) AS created_by_name,
+                  n.created_at, n.updated_at
+             FROM notes n
+             LEFT JOIN citizens c ON c.discord_id = n.created_by
+            WHERE n.scope = 'nation'
+            ORDER BY n.pinned DESC, n.updated_at DESC`,
         ).all();
 
     return json(
@@ -2220,6 +2498,17 @@ async function ensureSchema(env: Env) {
        mission_id TEXT NOT NULL, citizen_id TEXT NOT NULL,
        assigned_at INTEGER NOT NULL,
        PRIMARY KEY (mission_id, citizen_id)
+     )`,
+    `CREATE TABLE IF NOT EXISTS reports (
+       id TEXT PRIMARY KEY,
+       category TEXT NOT NULL DEFAULT 'situation',
+       severity TEXT NOT NULL DEFAULT 'normal',
+       status TEXT NOT NULL DEFAULT 'open',
+       title TEXT NOT NULL, location TEXT,
+       occurred_at INTEGER NOT NULL, content TEXT NOT NULL,
+       mission_id TEXT, is_confidential INTEGER NOT NULL DEFAULT 0,
+       author_id TEXT NOT NULL, author_name TEXT,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
     `CREATE TABLE IF NOT EXISTS notes (
        id TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'nation',
