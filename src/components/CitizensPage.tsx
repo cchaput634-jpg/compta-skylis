@@ -41,6 +41,7 @@ import {
 } from "@/lib/ranks";
 import { formatDate } from "@/lib/format";
 import type { Citizen, CitizenPointsResponse } from "@/types";
+import { confirmAction, notifyDialog } from "./ConfirmDialog";
 
 interface Props {
   ranks: RankInfo[];
@@ -88,22 +89,31 @@ export function CitizensPage({
   }, [refreshKey]);
 
   async function handleDelete(c: Citizen) {
-    if (!confirm(`Retirer « ${c.name} » du registre des Skyborns ?`)) return;
+    if (
+      !(await confirmAction({
+        title: "Retirer un Skyborn",
+        message: `Retirer « ${c.name} » du registre des Skyborns ?`,
+        confirmLabel: "Retirer",
+      }))
+    ) {
+      return;
+    }
     await deleteCitizen(c.id);
     await refresh();
   }
 
   async function handleDeleteRank(r: RankInfo) {
     if (
-      !confirm(
-        `Supprimer le rang « ${r.name} » ? Les Skyborns qui l'ont seront réaffectés au premier rang de la grille.`,
-      )
+      !(await confirmAction({
+        title: "Supprimer un rang",
+        message: `Supprimer le rang « ${r.name} » ? Les Skyborns qui l'ont seront réaffectés au premier rang de la grille.`,
+      }))
     ) {
       return;
     }
     const res = await deleteRank(r.id);
     if ("error" in res) {
-      alert(res.error);
+      await notifyDialog(res.error, "Impossible de supprimer");
       return;
     }
     await Promise.all([onRanksChanged(), refresh()]);

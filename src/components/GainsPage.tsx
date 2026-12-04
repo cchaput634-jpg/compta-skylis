@@ -10,6 +10,7 @@ import {
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import type { Gain } from "@/types";
 import { Amount } from "./Amount";
+import { confirmAction } from "./ConfirmDialog";
 
 interface Props {
   canEdit: boolean;
@@ -35,7 +36,7 @@ export function GainsPage({ canEdit }: Props) {
   );
 
   async function handleDelete(g: Gain) {
-    if (!confirm(`Supprimer le gain « ${g.label} » ?`)) return;
+    if (!(await confirmAction(`Supprimer le gain « ${g.label} » ?`))) return;
     await deleteGain(g.id);
     await refresh();
   }

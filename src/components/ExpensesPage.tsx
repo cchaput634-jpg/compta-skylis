@@ -10,6 +10,7 @@ import {
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import type { Expense } from "@/types";
 import { Amount } from "./Amount";
+import { confirmAction } from "./ConfirmDialog";
 
 interface Props {
   canEdit: boolean;
@@ -35,7 +36,7 @@ export function ExpensesPage({ canEdit }: Props) {
   );
 
   async function handleDelete(e: Expense) {
-    if (!confirm(`Supprimer la dépense « ${e.label} » ?`)) return;
+    if (!(await confirmAction(`Supprimer la dépense « ${e.label} » ?`))) return;
     await deleteExpense(e.id);
     await refresh();
   }

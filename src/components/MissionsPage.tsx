@@ -26,6 +26,7 @@ import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import { getRank, getRankBadgeClass, type RankId, type RankInfo } from "@/lib/ranks";
 import type { Citizen, Mission, MissionStatus } from "@/types";
 import { Amount } from "./Amount";
+import { confirmAction } from "./ConfirmDialog";
 
 interface Props {
   ranks: RankInfo[];
@@ -98,13 +99,16 @@ export function MissionsPage({
   async function handleQuickStatus(m: Mission, nextStatus: MissionStatus) {
     if (
       nextStatus === "completed" &&
-      !confirm(
-        `Marquer « ${m.title} » comme terminée ?${
+      !(await confirmAction({
+        title: "Valider la mission",
+        message: `Marquer « ${m.title} » comme terminée ?${
           m.assignees.length > 0 && !m.points_credited
             ? " Les points de récompense seront crédités automatiquement aux Skyborns assignés."
             : ""
         }`,
-      )
+        confirmLabel: "Terminer & créditer",
+        tone: "primary",
+      }))
     ) {
       return;
     }
@@ -120,7 +124,13 @@ export function MissionsPage({
   }
 
   async function handleDelete(m: Mission) {
-    if (!confirm(`Supprimer définitivement la mission « ${m.title} » ?`)) return;
+    if (
+      !(await confirmAction(
+        `Supprimer définitivement la mission « ${m.title} » ?`,
+      ))
+    ) {
+      return;
+    }
     await deleteMission(m.id);
     await refresh();
   }

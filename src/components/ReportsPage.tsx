@@ -32,6 +32,7 @@ import type {
   ReportSeverity,
   ReportStatus,
 } from "@/types";
+import { confirmAction } from "./ConfirmDialog";
 
 interface Props {
   currentUserId: string;
@@ -134,7 +135,13 @@ export function ReportsPage({
   }
 
   async function handleDelete(r: ReportItem) {
-    if (!confirm(`Supprimer définitivement le rapport « ${r.title} » ?`)) return;
+    if (
+      !(await confirmAction(
+        `Supprimer définitivement le rapport « ${r.title} » ?`,
+      ))
+    ) {
+      return;
+    }
     await deleteReport(r.id);
     if (reading?.id === r.id) setReading(null);
     await refresh();

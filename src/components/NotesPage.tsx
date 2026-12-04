@@ -22,6 +22,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import type { Citizen, NoteColor, NoteItem, NoteScope } from "@/types";
+import { confirmAction } from "./ConfirmDialog";
 
 interface Props {
   canEditNation: boolean;
@@ -150,7 +151,7 @@ export function NotesPage({
   }
 
   async function handleDelete(n: NoteItem) {
-    if (!confirm(`Supprimer le post-it « ${n.title} » ?`)) return;
+    if (!(await confirmAction(`Supprimer le post-it « ${n.title} » ?`))) return;
     await deleteNote(n.id);
     if (reading?.id === n.id) setReading(null);
     await refresh();

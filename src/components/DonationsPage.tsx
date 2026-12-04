@@ -12,6 +12,7 @@ import { formatDate, dateInputValue, parseDateInput } from "@/lib/format";
 import type { Citizen, Donation } from "@/types";
 import { CitizenPicker, type PickerValue } from "./CitizenPicker";
 import { Amount } from "./Amount";
+import { confirmAction } from "./ConfirmDialog";
 
 interface Props {
   canEdit: boolean;
@@ -64,7 +65,13 @@ export function DonationsPage({ canEdit }: Props) {
   );
 
   async function handleDelete(d: Donation) {
-    if (!confirm(`Supprimer ce don de ${new Intl.NumberFormat("fr-FR").format(d.amount)} Couronnes ?`)) return;
+    if (
+      !(await confirmAction(
+        `Supprimer ce don de ${new Intl.NumberFormat("fr-FR").format(d.amount)} Couronnes ?`,
+      ))
+    ) {
+      return;
+    }
     await deleteDonation(d.id);
     await refresh();
   }

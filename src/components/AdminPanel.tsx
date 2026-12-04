@@ -19,6 +19,7 @@ import {
 } from "@/lib/api";
 import { PERMISSION_GROUPS, PERMISSION_LABELS } from "@/lib/config";
 import type { AdminUser, Role } from "@/types";
+import { confirmAction } from "./ConfirmDialog";
 
 type Tab = "roles" | "users";
 
@@ -132,7 +133,7 @@ function RolesTab() {
 
   async function handleDelete(role: Role) {
     if (role.isSuper) return;
-    if (!confirm(`Supprimer le rôle « ${role.name} » ?`)) return;
+    if (!(await confirmAction(`Supprimer le rôle « ${role.name} » ?`))) return;
     await deleteRole(role.id);
     await refresh();
   }
@@ -395,7 +396,15 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
 
   async function handleDeleteUser(user: AdminUser) {
     if (user.discord_id === currentUserId) return;
-    if (!confirm(`Retirer « ${user.username} » du Trésor ?`)) return;
+    if (
+      !(await confirmAction({
+        title: "Retirer un utilisateur",
+        message: `Retirer « ${user.username} » du portail Skylis ?`,
+        confirmLabel: "Retirer",
+      }))
+    ) {
+      return;
+    }
     await deleteUser(user.discord_id);
     await refresh();
   }

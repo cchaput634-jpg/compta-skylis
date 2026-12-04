@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import type { Citizen } from "@/types";
+import { confirmAction, notifyDialog } from "./ConfirmDialog";
 
 interface Props {
   refreshKey?: number;
@@ -63,7 +64,9 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
     const roleId = selectedRoles[u.discord_id] || undefined;
     const citizenId = selectedCitizens[u.discord_id] || undefined;
     if (!roleId && !citizenId) {
-      alert("Choisis au moins un rôle ou un Skyborn pour valider cet accès.");
+      await notifyDialog(
+        "Choisis au moins un rôle ou un Skyborn pour valider cet accès.",
+      );
       return;
     }
     setBusyId(u.discord_id);
@@ -73,7 +76,7 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
     });
     setBusyId(null);
     if ("error" in res) {
-      alert(res.error);
+      await notifyDialog(res.error, "Erreur");
       return;
     }
     await load();
@@ -81,7 +84,15 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
   }
 
   async function handleReject(u: PendingUser) {
-    if (!confirm(`Refuser et supprimer la demande de « ${u.username} » ?`)) return;
+    if (
+      !(await confirmAction({
+        title: "Refuser la demande",
+        message: `Refuser et supprimer la demande d'accès de « ${u.username} » ?`,
+        confirmLabel: "Refuser & supprimer",
+      }))
+    ) {
+      return;
+    }
     setBusyId(u.discord_id);
     await rejectPendingUser(u.discord_id);
     setBusyId(null);
