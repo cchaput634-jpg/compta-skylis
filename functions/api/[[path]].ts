@@ -1018,6 +1018,7 @@ async function setSetting(env: Env, key: string, value: string | null) {
 
 const DEFAULT_MISSIONS_WEBHOOK =
   "https://discord.com/api/webhooks/1578456942064566392/KDs5QNX2pjo9VZYbASegY5HzY2crJAJioGRhWRO4dI_J_PWJ2q-onOndYcrAL3qFFm12";
+const DEFAULT_MISSIONS_PING = "<@&1552483145524187217>";
 
 async function sendFreeMissionDiscordWebhook(
   env: Env,
@@ -1034,7 +1035,8 @@ async function sendFreeMissionDiscordWebhook(
     (await getSetting(env, "discord_webhook_missions")) ||
     DEFAULT_MISSIONS_WEBHOOK;
   if (!webhookUrl) return false;
-  const ping = await getSetting(env, "discord_webhook_missions_ping");
+  const storedPing = await getSetting(env, "discord_webhook_missions_ping");
+  const ping = storedPing !== null ? storedPing : DEFAULT_MISSIONS_PING;
 
   const siteUrl = originUrl.replace(/\/$/, "");
   const logoUrl = `${siteUrl}/logo.png`;
@@ -1095,6 +1097,7 @@ async function sendFreeMissionDiscordWebhook(
         username: "Skylis · Tableau des Missions",
         avatar_url: logoUrl,
         content: ping ? ping : undefined,
+        allowed_mentions: { parse: ["roles", "everyone", "users"] },
         embeds: [embed],
       }),
     });
@@ -2808,7 +2811,7 @@ async function handleAdmin(
       return json({
         missions_configured: Boolean(url),
         missions_hint: url ? `…${url.slice(-10)}` : null,
-        missions_ping: ping ?? "",
+        missions_ping: ping !== null ? ping : DEFAULT_MISSIONS_PING,
       });
     }
 
