@@ -19,7 +19,7 @@ import {
 } from "@/lib/api";
 import { PERMISSION_GROUPS, PERMISSION_LABELS } from "@/lib/config";
 import type { AdminUser, Role } from "@/types";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 type Tab = "roles" | "users";
 
@@ -133,7 +133,6 @@ function RolesTab() {
 
   async function handleDelete(role: Role) {
     if (role.isSuper) return;
-    if (!(await confirmAction(`Supprimer le rôle « ${role.name} » ?`))) return;
     await deleteRole(role.id);
     await refresh();
   }
@@ -201,13 +200,12 @@ function RolesTab() {
                     <Pencil className="h-3.5 w-3.5" />
                     <span>Modifier</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(r)}
+                  <InlineConfirmButton
+                    onConfirm={() => handleDelete(r)}
                     className="btn-danger"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  </InlineConfirmButton>
                 </div>
               )}
             </div>
@@ -396,15 +394,6 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
 
   async function handleDeleteUser(user: AdminUser) {
     if (user.discord_id === currentUserId) return;
-    if (
-      !(await confirmAction({
-        title: "Retirer un utilisateur",
-        message: `Retirer « ${user.username} » du portail Skylis ?`,
-        confirmLabel: "Retirer",
-      }))
-    ) {
-      return;
-    }
     await deleteUser(user.discord_id);
     await refresh();
   }
@@ -461,13 +450,12 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
                     </div>
                   </div>
                   {!isMe && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteUser(u)}
+                    <InlineConfirmButton
+                      onConfirm={() => handleDeleteUser(u)}
                       className="btn-danger"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    </InlineConfirmButton>
                   )}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">

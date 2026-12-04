@@ -12,7 +12,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import type { Citizen } from "@/types";
-import { confirmAction, notifyDialog } from "./ConfirmDialog";
+import { InlineConfirmButton, showToastMessage } from "./InlineConfirmButton";
 
 interface Props {
   refreshKey?: number;
@@ -64,7 +64,7 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
     const roleId = selectedRoles[u.discord_id] || undefined;
     const citizenId = selectedCitizens[u.discord_id] || undefined;
     if (!roleId && !citizenId) {
-      await notifyDialog(
+      showToastMessage(
         "Choisis au moins un rôle ou un Skyborn pour valider cet accès.",
       );
       return;
@@ -76,7 +76,7 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
     });
     setBusyId(null);
     if ("error" in res) {
-      await notifyDialog(res.error, "Erreur");
+      showToastMessage(res.error);
       return;
     }
     await load();
@@ -84,15 +84,6 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
   }
 
   async function handleReject(u: PendingUser) {
-    if (
-      !(await confirmAction({
-        title: "Refuser la demande",
-        message: `Refuser et supprimer la demande d'accès de « ${u.username} » ?`,
-        confirmLabel: "Refuser & supprimer",
-      }))
-    ) {
-      return;
-    }
     setBusyId(u.discord_id);
     await rejectPendingUser(u.discord_id);
     setBusyId(null);
@@ -224,15 +215,15 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
                         <span>Valider</span>
                       </button>
 
-                      <button
-                        type="button"
+                      <InlineConfirmButton
                         disabled={isBusy}
-                        onClick={() => handleReject(u)}
+                        onConfirm={() => handleReject(u)}
                         className="btn-danger py-1.5 px-2 text-xs shrink-0"
                         title="Refuser et supprimer"
+                        confirmText="Refuser ?"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </InlineConfirmButton>
                     </div>
                   </div>
                 );

@@ -22,7 +22,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import type { Citizen, NoteColor, NoteItem, NoteScope } from "@/types";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 interface Props {
   canEditNation: boolean;
@@ -151,7 +151,6 @@ export function NotesPage({
   }
 
   async function handleDelete(n: NoteItem) {
-    if (!(await confirmAction(`Supprimer le post-it « ${n.title} » ?`))) return;
     await deleteNote(n.id);
     if (reading?.id === n.id) setReading(null);
     await refresh();
@@ -400,14 +399,13 @@ export function NotesPage({
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(n)}
+                          <InlineConfirmButton
+                            onConfirm={() => handleDelete(n)}
                             className="p-1 rounded hover:bg-red-600/25 text-red-900"
                             title="Supprimer"
                           >
                             <Trash2 className="h-3 w-3" />
-                          </button>
+                          </InlineConfirmButton>
                         </>
                       )}
                     </div>
@@ -483,13 +481,12 @@ export function NotesPage({
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(n)}
+                      <InlineConfirmButton
+                        onConfirm={() => handleDelete(n)}
                         className="p-1 rounded hover:bg-red-600/25 text-red-900"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </InlineConfirmButton>
                     </div>
                   )}
                   <h2 className="font-display text-base font-semibold leading-snug line-clamp-2 break-words shrink-0">
@@ -680,13 +677,12 @@ function NoteReaderModal({
               >
                 <Pencil className="h-3.5 w-3.5" /> Modifier
               </button>
-              <button
-                type="button"
-                onClick={onDelete}
+              <InlineConfirmButton
+                onConfirm={onDelete}
                 className="btn-danger text-xs py-1.5"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Supprimer
-              </button>
+              </InlineConfirmButton>
             </div>
           ) : (
             <div />

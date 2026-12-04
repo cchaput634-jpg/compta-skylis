@@ -22,7 +22,7 @@ import { NotesPage } from "@/components/NotesPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
 import { PendingAccessWidget } from "@/components/PendingAccessWidget";
-import { ConfirmDialogHost } from "@/components/ConfirmDialog";
+import { ToastHost } from "@/components/InlineConfirmButton";
 
 const THEME_STORAGE_KEY = "skylis-theme";
 
@@ -251,7 +251,7 @@ export function App() {
         )}
       </AnimatePresence>
 
-      <ConfirmDialogHost />
+      <ToastHost />
     </div>
   );
 }

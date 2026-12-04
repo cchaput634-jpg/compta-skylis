@@ -10,7 +10,7 @@ import {
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import type { Expense } from "@/types";
 import { Amount } from "./Amount";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 interface Props {
   canEdit: boolean;
@@ -36,7 +36,6 @@ export function ExpensesPage({ canEdit }: Props) {
   );
 
   async function handleDelete(e: Expense) {
-    if (!(await confirmAction(`Supprimer la dépense « ${e.label} » ?`))) return;
     await deleteExpense(e.id);
     await refresh();
   }
@@ -137,13 +136,12 @@ export function ExpensesPage({ canEdit }: Props) {
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(e)}
+                          <InlineConfirmButton
+                            onConfirm={() => handleDelete(e)}
                             className="btn-danger"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          </InlineConfirmButton>
                         </div>
                       </td>
                     )}

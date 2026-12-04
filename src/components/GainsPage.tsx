@@ -10,7 +10,7 @@ import {
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import type { Gain } from "@/types";
 import { Amount } from "./Amount";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 interface Props {
   canEdit: boolean;
@@ -36,7 +36,6 @@ export function GainsPage({ canEdit }: Props) {
   );
 
   async function handleDelete(g: Gain) {
-    if (!(await confirmAction(`Supprimer le gain « ${g.label} » ?`))) return;
     await deleteGain(g.id);
     await refresh();
   }
@@ -137,13 +136,12 @@ export function GainsPage({ canEdit }: Props) {
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(g)}
+                          <InlineConfirmButton
+                            onConfirm={() => handleDelete(g)}
                             className="btn-danger"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          </InlineConfirmButton>
                         </div>
                       </td>
                     )}

@@ -41,7 +41,7 @@ import {
 } from "@/lib/ranks";
 import { formatDate } from "@/lib/format";
 import type { Citizen, CitizenPointsResponse } from "@/types";
-import { confirmAction, notifyDialog } from "./ConfirmDialog";
+import { InlineConfirmButton, showToastMessage } from "./InlineConfirmButton";
 
 interface Props {
   ranks: RankInfo[];
@@ -89,31 +89,14 @@ export function CitizensPage({
   }, [refreshKey]);
 
   async function handleDelete(c: Citizen) {
-    if (
-      !(await confirmAction({
-        title: "Retirer un Skyborn",
-        message: `Retirer « ${c.name} » du registre des Skyborns ?`,
-        confirmLabel: "Retirer",
-      }))
-    ) {
-      return;
-    }
     await deleteCitizen(c.id);
     await refresh();
   }
 
   async function handleDeleteRank(r: RankInfo) {
-    if (
-      !(await confirmAction({
-        title: "Supprimer un rang",
-        message: `Supprimer le rang « ${r.name} » ? Les Skyborns qui l'ont seront réaffectés au premier rang de la grille.`,
-      }))
-    ) {
-      return;
-    }
     const res = await deleteRank(r.id);
     if ("error" in res) {
-      await notifyDialog(res.error, "Impossible de supprimer");
+      showToastMessage(res.error);
       return;
     }
     await Promise.all([onRanksChanged(), refresh()]);
@@ -265,15 +248,14 @@ export function CitizensPage({
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteRank(r)}
+                              <InlineConfirmButton
+                                onConfirm={() => handleDeleteRank(r)}
                                 disabled={ranks.length <= 1}
                                 className="btn-danger p-1.5 disabled:opacity-40"
                                 title="Supprimer ce rang"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              </InlineConfirmButton>
                             </div>
                           </td>
                         )}
@@ -498,14 +480,13 @@ export function CitizensPage({
                                 >
                                   <Pencil className="h-3.5 w-3.5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(c)}
+                                <InlineConfirmButton
+                                  onConfirm={() => handleDelete(c)}
                                   className="btn-danger"
-                                  aria-label="Supprimer"
+                                  ariaLabel="Supprimer"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                </InlineConfirmButton>
                               </>
                             )}
                           </div>

@@ -26,7 +26,7 @@ import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import { getRank, getRankBadgeClass, type RankId, type RankInfo } from "@/lib/ranks";
 import type { Citizen, Mission, MissionStatus } from "@/types";
 import { Amount } from "./Amount";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 interface Props {
   ranks: RankInfo[];
@@ -97,21 +97,6 @@ export function MissionsPage({
   }
 
   async function handleQuickStatus(m: Mission, nextStatus: MissionStatus) {
-    if (
-      nextStatus === "completed" &&
-      !(await confirmAction({
-        title: "Valider la mission",
-        message: `Marquer « ${m.title} » comme terminée ?${
-          m.assignees.length > 0 && !m.points_credited
-            ? " Les points de récompense seront crédités automatiquement aux Skyborns assignés."
-            : ""
-        }`,
-        confirmLabel: "Terminer & créditer",
-        tone: "primary",
-      }))
-    ) {
-      return;
-    }
     const res = await updateMission(m.id, { status: nextStatus });
     if ("error" in res) {
       showToast(`Erreur : ${res.error}`);
@@ -124,13 +109,6 @@ export function MissionsPage({
   }
 
   async function handleDelete(m: Mission) {
-    if (
-      !(await confirmAction(
-        `Supprimer définitivement la mission « ${m.title} » ?`,
-      ))
-    ) {
-      return;
-    }
     await deleteMission(m.id);
     await refresh();
   }
@@ -312,14 +290,13 @@ export function MissionsPage({
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(m)}
+                      <InlineConfirmButton
+                        onConfirm={() => handleDelete(m)}
                         className="btn-danger p-1.5"
                         title="Supprimer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </InlineConfirmButton>
                     </div>
                   )}
                 </div>
@@ -400,13 +377,14 @@ export function MissionsPage({
                         <Play className="h-3.5 w-3.5" /> Démarrer
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => handleQuickStatus(m, "completed")}
+                    <InlineConfirmButton
+                      onConfirm={() => handleQuickStatus(m, "completed")}
                       className="btn-primary text-xs py-1"
+                      tone="primary"
+                      confirmText="Valider ?"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" /> Terminer & valider
-                    </button>
+                    </InlineConfirmButton>
                     <button
                       type="button"
                       onClick={() => handleQuickStatus(m, "failed")}

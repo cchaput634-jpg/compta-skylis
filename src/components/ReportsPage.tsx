@@ -32,7 +32,7 @@ import type {
   ReportSeverity,
   ReportStatus,
 } from "@/types";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 interface Props {
   currentUserId: string;
@@ -135,13 +135,6 @@ export function ReportsPage({
   }
 
   async function handleDelete(r: ReportItem) {
-    if (
-      !(await confirmAction(
-        `Supprimer définitivement le rapport « ${r.title} » ?`,
-      ))
-    ) {
-      return;
-    }
     await deleteReport(r.id);
     if (reading?.id === r.id) setReading(null);
     await refresh();
@@ -306,14 +299,13 @@ export function ReportsPage({
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(r)}
+                      <InlineConfirmButton
+                        onConfirm={() => handleDelete(r)}
                         className="btn-danger p-1.5"
                         title="Supprimer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </InlineConfirmButton>
                     </div>
                   )}
                 </div>
@@ -536,13 +528,12 @@ function ReportDetailModal({
               >
                 <Pencil className="h-3.5 w-3.5" /> Modifier
               </button>
-              <button
-                type="button"
-                onClick={onDelete}
+              <InlineConfirmButton
+                onConfirm={onDelete}
                 className="btn-danger text-xs py-1.5"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Supprimer
-              </button>
+              </InlineConfirmButton>
             </div>
           )}
         </footer>

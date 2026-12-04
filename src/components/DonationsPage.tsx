@@ -12,7 +12,7 @@ import { formatDate, dateInputValue, parseDateInput } from "@/lib/format";
 import type { Citizen, Donation } from "@/types";
 import { CitizenPicker, type PickerValue } from "./CitizenPicker";
 import { Amount } from "./Amount";
-import { confirmAction } from "./ConfirmDialog";
+import { InlineConfirmButton } from "./InlineConfirmButton";
 
 interface Props {
   canEdit: boolean;
@@ -65,13 +65,6 @@ export function DonationsPage({ canEdit }: Props) {
   );
 
   async function handleDelete(d: Donation) {
-    if (
-      !(await confirmAction(
-        `Supprimer ce don de ${new Intl.NumberFormat("fr-FR").format(d.amount)} Couronnes ?`,
-      ))
-    ) {
-      return;
-    }
     await deleteDonation(d.id);
     await refresh();
   }
@@ -211,13 +204,12 @@ export function DonationsPage({ canEdit }: Props) {
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(d)}
+                          <InlineConfirmButton
+                            onConfirm={() => handleDelete(d)}
                             className="btn-danger"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          </InlineConfirmButton>
                         </div>
                       </td>
                     )}
