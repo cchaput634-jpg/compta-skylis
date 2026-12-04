@@ -131,7 +131,9 @@ async function sendAnnouncementDiscordWebhook(
   },
   originUrl: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  const webhookUrl = await getSetting(env, "discord_webhook_announcements");
+  const webhookUrl =
+    (await getSetting(env, "discord_webhook_announcements")) ||
+    DEFAULT_ANNOUNCEMENTS_WEBHOOK;
   if (!webhookUrl) {
     return {
       ok: false,
@@ -1356,6 +1358,8 @@ async function setSetting(env: Env, key: string, value: string | null) {
 const DEFAULT_MISSIONS_WEBHOOK =
   "https://discord.com/api/webhooks/1578456942064566392/KDs5QNX2pjo9VZYbASegY5HzY2crJAJioGRhWRO4dI_J_PWJ2q-onOndYcrAL3qFFm12";
 const DEFAULT_MISSIONS_PING = "<@&1552483145524187217>";
+const DEFAULT_ANNOUNCEMENTS_WEBHOOK =
+  "https://discord.com/api/webhooks/1578467664496431206/y7jfU2y6xtmATCSqXXhzTpPCaEFFZNxmJXnjZ08HkiKWOtR8oQ8d_9lTg4kvsMblPLZT";
 
 async function sendFreeMissionDiscordWebhook(
   env: Env,
@@ -3182,12 +3186,15 @@ async function handleAdmin(
         getSetting(env, "discord_webhook_announcements"),
       ]);
       const url = storedUrl || DEFAULT_MISSIONS_WEBHOOK;
+      const effectiveAnnUrl = annUrl || DEFAULT_ANNOUNCEMENTS_WEBHOOK;
       return json({
         missions_configured: Boolean(url),
         missions_hint: url ? `…${url.slice(-10)}` : null,
         missions_ping: ping !== null ? ping : DEFAULT_MISSIONS_PING,
-        announcements_configured: Boolean(annUrl),
-        announcements_hint: annUrl ? `…${annUrl.slice(-10)}` : null,
+        announcements_configured: Boolean(effectiveAnnUrl),
+        announcements_hint: effectiveAnnUrl
+          ? `…${effectiveAnnUrl.slice(-10)}`
+          : null,
       });
     }
 
