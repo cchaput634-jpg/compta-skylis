@@ -1097,13 +1097,13 @@ async function handleNotes(
 
     const rows = canViewCouncil
       ? await env.DB.prepare(
-          `SELECT id, scope, title, content, color, pinned,
+          `SELECT id, scope, title, content, color, pinned, pos_x, pos_y,
                   created_by, created_by_name, created_at, updated_at
              FROM notes
             ORDER BY pinned DESC, updated_at DESC`,
         ).all()
       : await env.DB.prepare(
-          `SELECT id, scope, title, content, color, pinned,
+          `SELECT id, scope, title, content, color, pinned, pos_x, pos_y,
                   created_by, created_by_name, created_at, updated_at
              FROM notes
             WHERE scope = 'nation'
@@ -1144,13 +1144,21 @@ async function handleNotes(
     const colorRaw = str(body.color) ?? "amber";
     const color = VALID_NOTE_COLORS.has(colorRaw) ? colorRaw : "amber";
     const pinned = body.pinned ? 1 : 0;
+    const posX =
+      typeof body.pos_x === "number" && Number.isFinite(body.pos_x)
+        ? body.pos_x
+        : null;
+    const posY =
+      typeof body.pos_y === "number" && Number.isFinite(body.pos_y)
+        ? body.pos_y
+        : null;
     const id = crypto.randomUUID();
     const now = Date.now();
 
     await env.DB.prepare(
       `INSERT INTO notes
-         (id, scope, title, content, color, pinned, created_by, created_by_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, scope, title, content, color, pinned, pos_x, pos_y, created_by, created_by_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
@@ -1159,6 +1167,8 @@ async function handleNotes(
         str(body.content),
         color,
         pinned,
+        posX,
+        posY,
         user.discord_id,
         user.username,
         now,
@@ -1177,7 +1187,7 @@ async function handleNotes(
 
     const id = decodeURIComponent(parts[2]);
     const existing = await env.DB.prepare(
-      `SELECT id, scope, title, content, color, pinned FROM notes WHERE id = ?`,
+      `SELECT id, scope, title, content, color, pinned, pos_x, pos_y FROM notes WHERE id = ?`,
     )
       .bind(id)
       .first<{
@@ -1187,6 +1197,8 @@ async function handleNotes(
         content: string | null;
         color: string;
         pinned: number;
+        pos_x: number | null;
+        pos_y: number | null;
       }>();
     if (!existing) return json({ error: "Note inconnue" }, 404);
 
@@ -1214,6 +1226,18 @@ async function handleNotes(
       colorRaw && VALID_NOTE_COLORS.has(colorRaw) ? colorRaw : existing.color;
     const nextPinned =
       body.pinned !== undefined ? (body.pinned ? 1 : 0) : existing.pinned;
+    const nextPosX =
+      body.pos_x !== undefined
+        ? typeof body.pos_x === "number" && Number.isFinite(body.pos_x)
+          ? body.pos_x
+          : null
+        : existing.pos_x;
+    const nextPosY =
+      body.pos_y !== undefined
+        ? typeof body.pos_y === "number" && Number.isFinite(body.pos_y)
+          ? body.pos_y
+          : null
+        : existing.pos_y;
 
     await env.DB.prepare(
       `UPDATE notes
@@ -1222,10 +1246,22 @@ async function handleNotes(
               content    = ?,
               color      = ?,
               pinned     = ?,
+              pos_x      = ?,
+              pos_y      = ?,
               updated_at = ?
         WHERE id = ?`,
     )
-      .bind(nextScope, nextTitle, nextContent, nextColor, nextPinned, Date.now(), id)
+      .bind(
+        nextScope,
+        nextTitle,
+        nextContent,
+        nextColor,
+        nextPinned,
+        nextPosX,
+        nextPosY,
+        Date.now(),
+        id,
+      )
       .run();
 
     return json({ ok: true });
@@ -2190,6 +2226,7 @@ async function ensureSchema(env: Env) {
        title TEXT NOT NULL, content TEXT,
        color TEXT NOT NULL DEFAULT 'amber',
        pinned INTEGER NOT NULL DEFAULT 0,
+       pos_x REAL, pos_y REAL,
        created_by TEXT NOT NULL, created_by_name TEXT,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
@@ -2212,10 +2249,12 @@ async function ensureSchema(env: Env) {
   ];
   for (const s of stmts) await env.DB.prepare(s).run();
 
-  // Migrations douces sur les bases existantes (colonnes ajoutées à citizens)
+  // Migrations douces sur les bases existantes
   const alters = [
     "ALTER TABLE citizens ADD COLUMN rank_id TEXT NOT NULL DEFAULT 'citoyen'",
     "ALTER TABLE citizens ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE notes ADD COLUMN pos_x REAL",
+    "ALTER TABLE notes ADD COLUMN pos_y REAL",
   ];
   for (const a of alters) {
     try {

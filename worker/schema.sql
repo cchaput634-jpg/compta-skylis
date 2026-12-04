@@ -127,6 +127,8 @@ CREATE TABLE IF NOT EXISTS notes (
   content         TEXT,
   color           TEXT NOT NULL DEFAULT 'amber',
   pinned          INTEGER NOT NULL DEFAULT 0,
+  pos_x           REAL,                           -- position horizontale sur le tableau (%)
+  pos_y           REAL,                           -- position verticale sur le tableau (px)
   created_by      TEXT NOT NULL,
   created_by_name TEXT,
   created_at      INTEGER NOT NULL,

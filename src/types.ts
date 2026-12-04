@@ -103,6 +103,8 @@ export interface NoteItem {
   content: string | null;
   color: NoteColor;
   pinned: boolean;
+  pos_x: number | null;
+  pos_y: number | null;
   created_by: string;
   created_by_name: string | null;
   created_at: number;

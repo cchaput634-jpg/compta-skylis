@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Globe,
@@ -26,13 +26,33 @@ const NOTE_COLORS: ReadonlyArray<{
   label: string;
   swatch: string;
 }> = [
-  { value: "amber", label: "Or / Jaune", swatch: "bg-amber-300 border-amber-500" },
-  { value: "sky", label: "Azur", swatch: "bg-sky-300 border-sky-500" },
-  { value: "emerald", label: "Émeraude", swatch: "bg-emerald-300 border-emerald-500" },
-  { value: "rose", label: "Rose", swatch: "bg-rose-300 border-rose-500" },
-  { value: "purple", label: "Améthyste", swatch: "bg-purple-300 border-purple-500" },
-  { value: "slate", label: "Ardoise", swatch: "bg-slate-300 border-slate-500" },
+  { value: "amber", label: "Jaune", swatch: "bg-yellow-300 border-yellow-500" },
+  { value: "rose", label: "Rose", swatch: "bg-pink-300 border-pink-500" },
+  { value: "sky", label: "Bleu", swatch: "bg-sky-300 border-sky-500" },
+  { value: "emerald", label: "Vert", swatch: "bg-emerald-300 border-emerald-500" },
+  { value: "purple", label: "Violet", swatch: "bg-purple-300 border-purple-500" },
+  { value: "slate", label: "Blanc", swatch: "bg-slate-100 border-slate-400" },
 ];
+
+/** Inclinaison organique déterministe (-2.6° à +2.6°) par post-it */
+function getNoteTilt(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) {
+    h = (h * 31 + id.charCodeAt(i)) % 1000;
+  }
+  return ((h % 53) - 26) / 10;
+}
+
+/** Position par défaut en cascade propre pour les notes sans coordonnées */
+function defaultCoords(index: number): { x: number; y: number } {
+  const cols = 4;
+  const col = index % cols;
+  const row = Math.floor(index / cols);
+  return {
+    x: 3 + col * 23,
+    y: 24 + row * 225,
+  };
+}
 
 export function NotesPage({
   canEditNation,
@@ -44,6 +64,20 @@ export function NotesPage({
   const [board, setBoard] = useState<NoteScope>("nation");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<NoteItem | "new" | null>(null);
+
+  // État de drag & drop en direct sur le tableau en liège
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const dragOrigin = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    startXPct: number;
+    startYPx: number;
+    boardW: number;
+    moved: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (board === "council" && !canViewCouncil) setBoard("nation");
@@ -80,6 +114,16 @@ export function NotesPage({
     });
   }, [notes, board, query]);
 
+  // Hauteur dynamique du tableau en liège pour contenir toutes les notes
+  const boardHeight = useMemo(() => {
+    let maxY = 560;
+    visible.forEach((n, idx) => {
+      const y = n.pos_y ?? defaultCoords(idx).y;
+      if (y + 240 > maxY) maxY = y + 240;
+    });
+    return maxY;
+  }, [visible]);
+
   async function handleTogglePin(n: NoteItem) {
     await updateNote(n.id, { pinned: !n.pinned });
     await refresh();
@@ -91,6 +135,80 @@ export function NotesPage({
     await refresh();
   }
 
+  function handlePointerDown(
+    e: React.PointerEvent<HTMLElement>,
+    n: NoteItem,
+    idx: number,
+  ) {
+    if (!canEditCurrent) return;
+    // Ignore si clic sur un bouton d'action
+    if ((e.target as HTMLElement).closest("button")) return;
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect) return;
+
+    const fallback = defaultCoords(idx);
+    const startXPct = n.pos_x ?? fallback.x;
+    const startYPx = n.pos_y ?? fallback.y;
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragOrigin.current = {
+      id: n.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startXPct,
+      startYPx,
+      boardW: rect.width,
+      moved: false,
+    };
+    setDraggingId(n.id);
+    setDragPos({ x: startXPct, y: startYPx });
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
+    const orig = dragOrigin.current;
+    if (!orig) return;
+    const dx = e.clientX - orig.startClientX;
+    const dy = e.clientY - orig.startClientY;
+    if (!orig.moved && Math.hypot(dx, dy) > 4) {
+      orig.moved = true;
+    }
+    const noteWidthPct = Math.min(45, (215 / Math.max(320, orig.boardW)) * 100);
+    const nextX = Math.max(
+      1,
+      Math.min(100 - noteWidthPct - 1, orig.startXPct + (dx / orig.boardW) * 100),
+    );
+    const nextY = Math.max(12, orig.startYPx + dy);
+    setDragPos({ x: Math.round(nextX * 10) / 10, y: Math.round(nextY) });
+  }
+
+  async function handlePointerUp(e: React.PointerEvent<HTMLElement>) {
+    const orig = dragOrigin.current;
+    if (!orig) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const finalPos = dragPos;
+    const wasMoved = orig.moved;
+    const noteId = orig.id;
+    dragOrigin.current = null;
+    setDraggingId(null);
+    setDragPos(null);
+
+    if (wasMoved && finalPos) {
+      // Mise à jour optimiste locale puis sauvegarde D1
+      setNotes((prev) =>
+        prev.map((item) =>
+          item.id === noteId
+            ? { ...item, pos_x: finalPos.x, pos_y: finalPos.y }
+            : item,
+        ),
+      );
+      await updateNote(noteId, { pos_x: finalPos.x, pos_y: finalPos.y });
+    }
+  }
+
   return (
     <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
@@ -100,8 +218,8 @@ export function NotesPage({
           </h1>
           <p className="text-ink-soft italic mt-1">
             {board === "council"
-              ? "Post-it privés réservés aux rôles autorisés du Haut Conseil."
-              : "Post-it partagés visibles par toute la Nation."}
+              ? "Tableau privé du Haut Conseil — glisse les post-it où tu veux."
+              : "Tableau partagé de la Nation — visible par tous les Skyborns."}
           </p>
         </div>
 
@@ -126,129 +244,217 @@ export function NotesPage({
         </div>
       </div>
 
-      {/* Sélecteur des deux tableaux : Nation vs Haut Conseil */}
-      <div className="mt-4 inline-flex items-center flex-wrap gap-1.5 p-1.5 rounded-xl bg-white/70 border border-sky-200/80 shadow-xs">
-        <button
-          type="button"
-          onClick={() => setBoard("nation")}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
-            board === "nation"
-              ? "bg-sky-700 text-white shadow-xs"
-              : "text-sky-800 hover:bg-sky-50"
-          }`}
-        >
-          <Globe className="h-4 w-4" />
-          <span>Nation ({nationCount})</span>
-        </button>
-
-        {canViewCouncil && (
+      {/* Barre supérieure : sélecteur Nation / Haut Conseil + compteur */}
+      <div className="mt-4 flex items-center justify-between flex-wrap gap-3">
+        <div className="inline-flex items-center flex-wrap gap-1.5 p-1.5 rounded-xl bg-white/70 border border-sky-200/80 shadow-xs">
           <button
             type="button"
-            onClick={() => setBoard("council")}
+            onClick={() => setBoard("nation")}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
-              board === "council"
-                ? "bg-purple-700 text-white shadow-xs"
+              board === "nation"
+                ? "bg-sky-700 text-white shadow-xs"
                 : "text-sky-800 hover:bg-sky-50"
             }`}
           >
-            <Lock className="h-4 w-4" />
-            <span>Haut Conseil ({councilCount})</span>
+            <Globe className="h-4 w-4" />
+            <span>Nation ({nationCount})</span>
           </button>
-        )}
+
+          {canViewCouncil && (
+            <button
+              type="button"
+              onClick={() => setBoard("council")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
+                board === "council"
+                  ? "bg-purple-700 text-white shadow-xs"
+                  : "text-sky-800 hover:bg-sky-50"
+              }`}
+            >
+              <Lock className="h-4 w-4" />
+              <span>Haut Conseil ({councilCount})</span>
+            </button>
+          )}
+        </div>
+
+        <span className="text-xs italic text-ink-soft">
+          {visible.length} post-it{visible.length > 1 ? "s" : ""}
+          {canEditCurrent ? " · glisser-déposer activé" : ""}
+        </span>
       </div>
 
-      <hr className="section-divider" />
-
-      {loading ? (
-        <div className="card p-8 text-center text-ink-soft">Chargement…</div>
-      ) : visible.length === 0 ? (
-        <div className="card p-10 text-center text-ink-soft italic">
-          <StickyNote className="h-8 w-8 mx-auto mb-2 opacity-50" />
-          Aucun post-it sur ce tableau pour le moment.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {visible.map((n) => (
-            <motion.article
-              key={n.id}
-              layout
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className={`sticky-note note-${n.color} p-5 rounded-2xl border flex flex-col gap-3 relative`}
+      {/* Tableau en liège */}
+      <div className="mt-4">
+        {loading ? (
+          <div className="corkboard rounded-2xl min-h-[420px] grid place-items-center">
+            <div className="px-4 py-2 rounded-lg bg-black/35 text-amber-100 text-sm">
+              Chargement du tableau…
+            </div>
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="corkboard rounded-2xl min-h-[420px] grid place-items-center p-8 text-center">
+            <div className="px-6 py-4 rounded-xl bg-black/30 backdrop-blur-xs text-amber-100/90 italic">
+              <StickyNote className="h-8 w-8 mx-auto mb-2 opacity-80" />
+              Aucun post-it punaisé sur ce tableau pour l'instant.
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Desktop / Tablette : tableau en liège libre avec glisser-déposer */}
+            <div
+              ref={boardRef}
+              className="corkboard hidden md:block relative rounded-2xl w-full overflow-hidden"
+              style={{ minHeight: `${boardHeight}px` }}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 mb-1">
-                    {n.pinned && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider opacity-80">
-                        <Pin className="h-3 w-3" /> Épinglé
-                      </span>
+              {visible.map((n, idx) => {
+                const isDragging = draggingId === n.id;
+                const fallback = defaultCoords(idx);
+                const x = isDragging && dragPos ? dragPos.x : (n.pos_x ?? fallback.x);
+                const y = isDragging && dragPos ? dragPos.y : (n.pos_y ?? fallback.y);
+                const tilt = isDragging ? 0 : getNoteTilt(n.id);
+
+                return (
+                  <article
+                    key={n.id}
+                    data-dragging={isDragging ? "true" : undefined}
+                    onPointerDown={(e) => handlePointerDown(e, n, idx)}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    style={{
+                      left: `${x}%`,
+                      top: `${y}px`,
+                      transform: `rotate(${tilt}deg)${isDragging ? " scale(1.04)" : ""}`,
+                      zIndex: isDragging ? 40 : n.pinned ? 20 : 10,
+                    }}
+                    className={`cork-note paper-${n.color} group absolute w-[212px] min-h-[196px] p-4 pt-6 flex flex-col ${
+                      canEditCurrent ? "cursor-grab active:cursor-grabbing" : ""
+                    }`}
+                  >
+                    {/* Punaise centrée en haut */}
+                    <span
+                      className={`pushpin ${n.pinned ? "pushpin-gold" : ""} absolute top-2 left-1/2 -translate-x-1/2 pointer-events-none`}
+                      title={n.pinned ? "Épinglé" : undefined}
+                    />
+
+                    {/* Boutons discrets au survol */}
+                    {canEditCurrent && (
+                      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity bg-black/10 rounded-md p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin(n)}
+                          className="p-1 rounded hover:bg-black/15"
+                          title={n.pinned ? "Punaise standard" : "Punaise dorée (épingler)"}
+                        >
+                          {n.pinned ? (
+                            <PinOff className="h-3 w-3" />
+                          ) : (
+                            <Pin className="h-3 w-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(n)}
+                          className="p-1 rounded hover:bg-black/15"
+                          title="Modifier"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(n)}
+                          className="p-1 rounded hover:bg-red-600/25 text-red-900"
+                          title="Supprimer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     )}
-                    {n.scope === "council" && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider opacity-75">
-                        <Lock className="h-3 w-3" /> Haut Conseil
-                      </span>
+
+                    <h2 className="font-display text-[15px] font-semibold leading-snug break-words">
+                      {n.title}
+                    </h2>
+
+                    {n.content && (
+                      <p className="mt-1.5 text-[14px] leading-snug whitespace-pre-line break-words flex-1">
+                        {n.content}
+                      </p>
                     )}
-                  </div>
-                  <h2 className="font-display text-lg leading-snug break-words">
+
+                    <div className="mt-3 pt-1.5 border-t border-black/10 flex items-center justify-between text-[10px] opacity-65">
+                      <span className="truncate max-w-[100px]">
+                        {n.created_by_name || "Anonyme"}
+                      </span>
+                      <span>{formatDate(n.updated_at)}</span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Mobile : grille propre sur le tableau en liège */}
+            <div className="corkboard md:hidden rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {visible.map((n) => (
+                <article
+                  key={n.id}
+                  style={{ transform: `rotate(${getNoteTilt(n.id) * 0.5}deg)` }}
+                  className={`cork-note paper-${n.color} relative min-h-[175px] p-4 pt-6 flex flex-col`}
+                >
+                  <span
+                    className={`pushpin ${n.pinned ? "pushpin-gold" : ""} absolute top-2 left-1/2 -translate-x-1/2`}
+                  />
+                  {canEditCurrent && (
+                    <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePin(n)}
+                        className="p-1 rounded hover:bg-black/15"
+                      >
+                        {n.pinned ? (
+                          <PinOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Pin className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditing(n)}
+                        className="p-1 rounded hover:bg-black/15"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(n)}
+                        className="p-1 rounded hover:bg-red-600/25 text-red-900"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  <h2 className="font-display text-base font-semibold leading-snug break-words">
                     {n.title}
                   </h2>
-                </div>
-
-                {canEditCurrent && (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePin(n)}
-                      className="p-1.5 rounded-lg hover:bg-black/10 transition-colors"
-                      title={n.pinned ? "Désépingler" : "Épingler en haut"}
-                    >
-                      {n.pinned ? (
-                        <PinOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Pin className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditing(n)}
-                      className="p-1.5 rounded-lg hover:bg-black/10 transition-colors"
-                      title="Modifier"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(n)}
-                      className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-700 dark:text-red-300 transition-colors"
-                      title="Supprimer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  {n.content && (
+                    <p className="mt-1.5 text-sm leading-snug whitespace-pre-line break-words flex-1">
+                      {n.content}
+                    </p>
+                  )}
+                  <div className="mt-3 pt-1.5 border-t border-black/10 flex items-center justify-between text-[11px] opacity-65">
+                    <span>{n.created_by_name || "Anonyme"}</span>
+                    <span>{formatDate(n.updated_at)}</span>
                   </div>
-                )}
-              </div>
-
-              {n.content && (
-                <p className="text-sm whitespace-pre-line leading-relaxed break-words flex-1">
-                  {n.content}
-                </p>
-              )}
-
-              <div className="mt-auto pt-2 border-t border-current/15 flex items-center justify-between text-[11px] opacity-75">
-                <span>{n.created_by_name || "Anonyme"}</span>
-                <span>{formatDate(n.updated_at)}</span>
-              </div>
-            </motion.article>
-          ))}
-        </div>
-      )}
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
 
       <AnimatePresence>
         {editing && (
           <NoteFormModal
             note={editing === "new" ? null : editing}
             defaultScope={board}
+            nextIndex={visible.length}
             canEditNation={canEditNation}
             canEditCouncil={canEditCouncil}
             onClose={() => setEditing(null)}
@@ -266,6 +472,7 @@ export function NotesPage({
 function NoteFormModal({
   note,
   defaultScope,
+  nextIndex,
   canEditNation,
   canEditCouncil,
   onClose,
@@ -273,6 +480,7 @@ function NoteFormModal({
 }: {
   note: NoteItem | null;
   defaultScope: NoteScope;
+  nextIndex: number;
   canEditNation: boolean;
   canEditCouncil: boolean;
   onClose: () => void;
@@ -295,12 +503,14 @@ function NoteFormModal({
     }
     setSaving(true);
     setError(null);
+    const pos = defaultCoords(nextIndex);
     const payload = {
       scope,
       title: title.trim(),
       content: content.trim() || undefined,
       color,
       pinned,
+      ...(note ? {} : { pos_x: pos.x, pos_y: pos.y }),
     };
     const res = note
       ? await updateNote(note.id, payload)
@@ -409,7 +619,7 @@ function NoteFormModal({
               className="accent-sky-600 h-4 w-4"
             />
             <Pin className="h-3.5 w-3.5" />
-            <span>Épingler en haut du tableau</span>
+            <span>Punaise dorée (mettre en avant)</span>
           </label>
 
           {error && (
