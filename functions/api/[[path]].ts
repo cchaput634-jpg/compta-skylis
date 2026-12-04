@@ -54,6 +54,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (section === "citizens") return handleCitizens(request, env, parts);
+  if (section === "missions") return handleMissions(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
   if (section === "expenses") return handleExpenses(request, env, parts);
@@ -66,7 +67,47 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 }
 
 /* =========================================================
-   CITOYENS
+   RANGS (référentiel serveur)
+   ========================================================= */
+
+interface RankDef {
+  id: string;
+  name: string;
+  pointsRequired: number;
+  missionsRequired: number;
+}
+
+const RANKS: readonly RankDef[] = [
+  { id: "citoyen", name: "Citoyen", pointsRequired: 0, missionsRequired: 0 },
+  { id: "eveille", name: "Éveillé", pointsRequired: 500, missionsRequired: 2 },
+  { id: "aspirant", name: "Aspirant", pointsRequired: 1000, missionsRequired: 3 },
+  { id: "confirme", name: "Confirmé", pointsRequired: 2000, missionsRequired: 4 },
+  { id: "herault", name: "Hérault", pointsRequired: 3500, missionsRequired: 5 },
+  { id: "eminence", name: "Éminence", pointsRequired: 5000, missionsRequired: 6 },
+];
+
+const VALID_RANK_IDS = new Set(RANKS.map((r) => r.id));
+
+function computeRankStatus(
+  rankId: string,
+  points: number,
+): "eligible" | "demote" | "ok" {
+  const idx = RANKS.findIndex((r) => r.id === rankId);
+  const currentIdx = idx >= 0 ? idx : 0;
+  const current = RANKS[currentIdx];
+  if (points < current.pointsRequired) return "demote";
+  const next = RANKS[currentIdx + 1];
+  if (next && points >= next.pointsRequired) return "eligible";
+  return "ok";
+}
+
+function normalizeRankId(v: unknown): string {
+  const s = str(v);
+  return s && VALID_RANK_IDS.has(s) ? s : "citoyen";
+}
+
+/* =========================================================
+   SKYBORNS (CITOYENS) + POINTS
    ========================================================= */
 
 async function handleCitizens(
@@ -74,20 +115,86 @@ async function handleCitizens(
   env: Env,
   parts: string[],
 ): Promise<Response> {
-  // GET /api/citizens — liste
+  // GET /api/citizens — liste enrichie (rangs, rôles admin, missions complétées, points si autorisé)
   if (!parts[2] && request.method === "GET") {
     const guard = await requirePermissionAny(env, request, [
       "citizens.view",
       "citizens.edit",
+      "points.view",
+      "points.edit",
+      "missions.manage",
     ]);
     if (guard instanceof Response) return guard;
-    const rows = await env.DB.prepare(
-      "SELECT id, name, title, discord_id, notes, created_at, updated_at FROM citizens ORDER BY name COLLATE NOCASE",
-    ).all();
-    return json(rows.results ?? []);
+
+    const canViewPoints =
+      guard.isSuper ||
+      guard.permissions.has("points.view") ||
+      guard.permissions.has("points.edit");
+
+    const [rows, roleRows, missionRows] = await Promise.all([
+      env.DB.prepare(
+        `SELECT id, name, title, rank_id, points, discord_id, notes, created_at, updated_at
+           FROM citizens
+          ORDER BY name COLLATE NOCASE`,
+      ).all<{
+        id: string;
+        name: string;
+        title: string | null;
+        rank_id: string | null;
+        points: number | null;
+        discord_id: string | null;
+        notes: string | null;
+        created_at: number;
+        updated_at: number;
+      }>(),
+      env.DB.prepare(
+        `SELECT ur.user_id, r.name
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+          ORDER BY r.is_super DESC, r.name COLLATE NOCASE`,
+      ).all<{ user_id: string; name: string }>(),
+      env.DB.prepare(
+        `SELECT ma.citizen_id, COUNT(*) AS n
+           FROM mission_assignments ma
+           JOIN missions m ON m.id = ma.mission_id
+          WHERE m.status = 'completed'
+          GROUP BY ma.citizen_id`,
+      ).all<{ citizen_id: string; n: number }>(),
+    ]);
+
+    const rolesByDiscord: Record<string, string[]> = {};
+    for (const r of roleRows.results ?? []) {
+      (rolesByDiscord[r.user_id] ??= []).push(r.name);
+    }
+
+    const missionsByCitizen: Record<string, number> = {};
+    for (const m of missionRows.results ?? []) {
+      missionsByCitizen[m.citizen_id] = m.n;
+    }
+
+    return json(
+      (rows.results ?? []).map((c) => {
+        const rankId = normalizeRankId(c.rank_id);
+        const pts = c.points ?? 0;
+        return {
+          id: c.id,
+          name: c.name,
+          title: c.title,
+          rank_id: rankId,
+          discord_id: c.discord_id,
+          notes: c.notes,
+          created_at: c.created_at,
+          updated_at: c.updated_at,
+          roles: c.discord_id ? (rolesByDiscord[c.discord_id] ?? []) : [],
+          missions_completed: missionsByCitizen[c.id] ?? 0,
+          points: canViewPoints ? pts : null,
+          rank_status: canViewPoints ? computeRankStatus(rankId, pts) : null,
+        };
+      }),
+    );
   }
 
-  // POST /api/citizens — crée
+  // POST /api/citizens — crée un Skyborn
   if (!parts[2] && request.method === "POST") {
     const guard = await requirePermission(env, request, "citizens.edit");
     if (guard instanceof Response) return guard;
@@ -96,32 +203,178 @@ async function handleCitizens(
     if (!name) return json({ error: "Nom manquant" }, 400);
     const id = crypto.randomUUID();
     const now = Date.now();
+    const rankId = normalizeRankId(body.rank_id);
     await env.DB.prepare(
-      `INSERT INTO citizens (id, name, title, discord_id, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO citizens (id, name, title, rank_id, points, discord_id, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
     )
-      .bind(id, name, str(body.title), str(body.discord_id), str(body.notes), now, now)
+      .bind(
+        id,
+        name,
+        str(body.title),
+        rankId,
+        str(body.discord_id),
+        str(body.notes),
+        now,
+        now,
+      )
       .run();
     return json({ id });
   }
 
-  // PATCH /api/citizens/:id — édite
-  if (parts[2] && request.method === "PATCH") {
-    const guard = await requirePermission(env, request, "citizens.edit");
+  // GET /api/citizens/:id/points — historique des points d'un Skyborn (Seraph & Lunio)
+  if (parts[2] && parts[3] === "points" && request.method === "GET") {
+    const guard = await requirePermissionAny(env, request, [
+      "points.view",
+      "points.edit",
+    ]);
     if (guard instanceof Response) return guard;
     const id = decodeURIComponent(parts[2]);
-    const body = await readJsonBody(request);
-    const existing = await env.DB.prepare(
-      "SELECT id FROM citizens WHERE id = ?",
+    const citizen = await env.DB.prepare(
+      "SELECT id, name, rank_id, points FROM citizens WHERE id = ?",
     )
       .bind(id)
-      .first();
-    if (!existing) return json({ error: "Citoyen inconnu" }, 404);
+      .first<{ id: string; name: string; rank_id: string | null; points: number | null }>();
+    if (!citizen) return json({ error: "Skyborn inconnu" }, 404);
+
+    const history = await env.DB.prepare(
+      `SELECT id, citizen_id, delta, balance_after, reason, mission_id,
+              created_by, created_by_name, created_at
+         FROM point_history
+        WHERE citizen_id = ?
+        ORDER BY created_at DESC
+        LIMIT 200`,
+    )
+      .bind(id)
+      .all();
+
+    const rankId = normalizeRankId(citizen.rank_id);
+    const pts = citizen.points ?? 0;
+
+    return json({
+      citizen_id: citizen.id,
+      rank_id: rankId,
+      points: pts,
+      rank_status: computeRankStatus(rankId, pts),
+      history: history.results ?? [],
+    });
+  }
+
+  // POST /api/citizens/:id/points — ajouter / retirer / définir les points (Seraph & Lunio)
+  if (parts[2] && parts[3] === "points" && request.method === "POST") {
+    const guard = await requirePermission(env, request, "points.edit");
+    if (guard instanceof Response) return guard;
+    const id = decodeURIComponent(parts[2]);
+    const citizen = await env.DB.prepare(
+      "SELECT id, rank_id, points FROM citizens WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; rank_id: string | null; points: number | null }>();
+    if (!citizen) return json({ error: "Skyborn inconnu" }, 404);
+
+    const body = await readJsonBody(request);
+    const mode = str(body.mode);
+    const amount = num(body.amount);
+    if (amount === null || amount < 0) {
+      return json({ error: "Montant de points invalide" }, 400);
+    }
+
+    const currentPoints = citizen.points ?? 0;
+    let newPoints = currentPoints;
+    if (mode === "add") {
+      if (amount === 0) return json({ error: "Montant nul" }, 400);
+      newPoints = currentPoints + amount;
+    } else if (mode === "remove") {
+      if (amount === 0) return json({ error: "Montant nul" }, 400);
+      newPoints = Math.max(0, currentPoints - amount);
+    } else if (mode === "set") {
+      newPoints = Math.max(0, amount);
+    } else {
+      return json({ error: "Mode invalide (add | remove | set)" }, 400);
+    }
+
+    const delta = newPoints - currentPoints;
     const now = Date.now();
+    const reason =
+      str(body.reason) ??
+      (mode === "add"
+        ? "Ajout manuel"
+        : mode === "remove"
+          ? "Retrait manuel"
+          : "Modification manuelle");
+
+    await env.DB.prepare(
+      "UPDATE citizens SET points = ?, updated_at = ? WHERE id = ?",
+    )
+      .bind(newPoints, now, id)
+      .run();
+
+    await env.DB.prepare(
+      `INSERT INTO point_history
+         (id, citizen_id, delta, balance_after, reason, mission_id, created_by, created_by_name, created_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        id,
+        delta,
+        newPoints,
+        reason,
+        guard.user.discord_id,
+        guard.user.username,
+        now,
+      )
+      .run();
+
+    const rankId = normalizeRankId(citizen.rank_id);
+    return json({
+      points: newPoints,
+      delta,
+      rank_id: rankId,
+      rank_status: computeRankStatus(rankId, newPoints),
+    });
+  }
+
+  // PATCH /api/citizens/:id — édite (ou met à jour uniquement rank_id si points.edit)
+  if (parts[2] && !parts[3] && request.method === "PATCH") {
+    const id = decodeURIComponent(parts[2]);
+    const body = await readJsonBody(request);
+    const keys = Object.keys(body);
+    const isRankOnly = keys.length === 1 && keys[0] === "rank_id";
+
+    const guard = isRankOnly
+      ? await requirePermissionAny(env, request, ["citizens.edit", "points.edit"])
+      : await requirePermission(env, request, "citizens.edit");
+    if (guard instanceof Response) return guard;
+
+    const existing = await env.DB.prepare(
+      "SELECT id, rank_id FROM citizens WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; rank_id: string | null }>();
+    if (!existing) return json({ error: "Skyborn inconnu" }, 404);
+
+    const now = Date.now();
+    if (isRankOnly) {
+      const rankId = normalizeRankId(body.rank_id);
+      await env.DB.prepare(
+        "UPDATE citizens SET rank_id = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(rankId, now, id)
+        .run();
+      return json({ ok: true, rank_id: rankId });
+    }
+
+    const rankId =
+      body.rank_id !== undefined
+        ? normalizeRankId(body.rank_id)
+        : normalizeRankId(existing.rank_id);
+
     await env.DB.prepare(
       `UPDATE citizens
           SET name       = COALESCE(?, name),
               title      = ?,
+              rank_id    = ?,
               discord_id = ?,
               notes      = ?,
               updated_at = ?
@@ -130,6 +383,7 @@ async function handleCitizens(
       .bind(
         str(body.name) || null,
         str(body.title),
+        rankId,
         str(body.discord_id),
         str(body.notes),
         now,
@@ -140,11 +394,421 @@ async function handleCitizens(
   }
 
   // DELETE /api/citizens/:id
-  if (parts[2] && request.method === "DELETE") {
+  if (parts[2] && !parts[3] && request.method === "DELETE") {
     const guard = await requirePermission(env, request, "citizens.edit");
     if (guard instanceof Response) return guard;
     const id = decodeURIComponent(parts[2]);
+    await env.DB.prepare("DELETE FROM point_history WHERE citizen_id = ?")
+      .bind(id)
+      .run();
+    await env.DB.prepare("DELETE FROM mission_assignments WHERE citizen_id = ?")
+      .bind(id)
+      .run();
     await env.DB.prepare("DELETE FROM citizens WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
+   MISSIONS
+   ========================================================= */
+
+const VALID_MISSION_STATUSES = new Set([
+  "open",
+  "in_progress",
+  "completed",
+  "failed",
+]);
+
+async function creditMissionPoints(
+  env: Env,
+  missionId: string,
+  missionTitle: string,
+  pointsReward: number,
+  actor: { discord_id: string; username: string },
+) {
+  if (pointsReward <= 0) return;
+  const assigned = await env.DB.prepare(
+    `SELECT c.id, c.points
+       FROM mission_assignments ma
+       JOIN citizens c ON c.id = ma.citizen_id
+      WHERE ma.mission_id = ?`,
+  )
+    .bind(missionId)
+    .all<{ id: string; points: number | null }>();
+
+  const now = Date.now();
+  for (const c of assigned.results ?? []) {
+    const nextPoints = (c.points ?? 0) + pointsReward;
+    await env.DB.prepare(
+      "UPDATE citizens SET points = ?, updated_at = ? WHERE id = ?",
+    )
+      .bind(nextPoints, now, c.id)
+      .run();
+    await env.DB.prepare(
+      `INSERT INTO point_history
+         (id, citizen_id, delta, balance_after, reason, mission_id, created_by, created_by_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        c.id,
+        pointsReward,
+        nextPoints,
+        `Mission terminée : ${missionTitle}`,
+        missionId,
+        actor.discord_id,
+        actor.username,
+        now,
+      )
+      .run();
+  }
+}
+
+async function handleMissions(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/missions — accessible à tous les membres connectés (filtré selon rôle & confidentialité)
+  if (!parts[2] && request.method === "GET") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+
+    const canViewAll =
+      isSuper ||
+      permissions.has("missions.view") ||
+      permissions.has("missions.manage");
+    const canConfidential = isSuper || permissions.has("missions.confidential");
+    const canViewPoints =
+      isSuper || permissions.has("points.view") || permissions.has("points.edit");
+
+    // Skyborn(s) liés au compte Discord connecté
+    const myCitizensRes = await env.DB.prepare(
+      "SELECT id FROM citizens WHERE discord_id = ?",
+    )
+      .bind(user.discord_id)
+      .all<{ id: string }>();
+    const myCitizenIds = new Set((myCitizensRes.results ?? []).map((c) => c.id));
+
+    const [missionsRes, assignRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT id, title, description, points_reward, money_reward, min_rank,
+                is_custom, is_confidential, status, due_at, created_by,
+                created_at, completed_at, points_credited
+           FROM missions
+          ORDER BY
+            CASE status
+              WHEN 'in_progress' THEN 0
+              WHEN 'open' THEN 1
+              WHEN 'completed' THEN 2
+              ELSE 3
+            END,
+            created_at DESC`,
+      ).all<{
+        id: string;
+        title: string;
+        description: string | null;
+        points_reward: number;
+        money_reward: number;
+        min_rank: string;
+        is_custom: number;
+        is_confidential: number;
+        status: string;
+        due_at: number | null;
+        created_by: string;
+        created_at: number;
+        completed_at: number | null;
+        points_credited: number;
+      }>(),
+      env.DB.prepare(
+        `SELECT ma.mission_id, c.id AS citizen_id, c.name, c.rank_id
+           FROM mission_assignments ma
+           JOIN citizens c ON c.id = ma.citizen_id
+          ORDER BY c.name COLLATE NOCASE`,
+      ).all<{
+        mission_id: string;
+        citizen_id: string;
+        name: string;
+        rank_id: string | null;
+      }>(),
+    ]);
+
+    const assigneesByMission: Record<
+      string,
+      Array<{ id: string; name: string; rank_id: string }>
+    > = {};
+    for (const a of assignRes.results ?? []) {
+      (assigneesByMission[a.mission_id] ??= []).push({
+        id: a.citizen_id,
+        name: a.name,
+        rank_id: normalizeRankId(a.rank_id),
+      });
+    }
+
+    const visible = (missionsRes.results ?? []).filter((m) => {
+      const assignees = assigneesByMission[m.id] ?? [];
+      const isAssignedToMe = assignees.some((a) => myCitizenIds.has(a.id));
+
+      if (canViewAll) {
+        // Voit toutes les missions sauf les confidentielles sans missions.confidential
+        // (sauf si lui-même y est assigné)
+        if (m.is_confidential === 1 && !canConfidential && !isAssignedToMe) {
+          return false;
+        }
+        return true;
+      }
+
+      // Membre classique : voit uniquement ses propres missions
+      return isAssignedToMe;
+    });
+
+    return json(
+      visible.map((m) => ({
+        ...m,
+        min_rank: normalizeRankId(m.min_rank),
+        is_custom: m.is_custom === 1,
+        is_confidential: m.is_confidential === 1,
+        points_credited: m.points_credited === 1,
+        points_reward: canViewPoints ? m.points_reward : null,
+        assignees: assigneesByMission[m.id] ?? [],
+      })),
+    );
+  }
+
+  // POST /api/missions — créer une mission (Haut Conseil)
+  if (!parts[2] && request.method === "POST") {
+    const guard = await requirePermission(env, request, "missions.manage");
+    if (guard instanceof Response) return guard;
+    const body = await readJsonBody(request);
+    const title = str(body.title);
+    if (!title) return json({ error: "Titre de mission manquant" }, 400);
+
+    const isConfidential = body.is_confidential ? 1 : 0;
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("missions.confidential");
+    if (isConfidential === 1 && !canConfidential) {
+      return json(
+        { error: "Permission insuffisante pour créer une mission confidentielle." },
+        403,
+      );
+    }
+
+    const statusRaw = str(body.status) ?? "open";
+    const status = VALID_MISSION_STATUSES.has(statusRaw) ? statusRaw : "open";
+    const pointsReward = Math.max(0, num(body.points_reward) ?? 0);
+    const moneyReward = Math.max(0, num(body.money_reward) ?? 0);
+    const minRank = normalizeRankId(body.min_rank);
+    const isCustom = body.is_custom ? 1 : 0;
+    const dueAt = num(body.due_at);
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO missions
+         (id, title, description, points_reward, money_reward, min_rank,
+          is_custom, is_confidential, status, due_at, created_by, created_at, completed_at, points_credited)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+    )
+      .bind(
+        id,
+        title,
+        str(body.description),
+        pointsReward,
+        moneyReward,
+        minRank,
+        isCustom,
+        isConfidential,
+        status,
+        dueAt,
+        guard.user.discord_id,
+        now,
+        status === "completed" ? now : null,
+      )
+      .run();
+
+    const assigneeIds = Array.isArray(body.assignee_ids)
+      ? (body.assignee_ids as unknown[]).filter(
+          (x): x is string => typeof x === "string" && x.trim().length > 0,
+        )
+      : [];
+    for (const cid of assigneeIds) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO mission_assignments (mission_id, citizen_id, assigned_at) VALUES (?, ?, ?)",
+      )
+        .bind(id, cid, now)
+        .run();
+    }
+
+    if (status === "completed") {
+      await creditMissionPoints(env, id, title, pointsReward, guard.user);
+      await env.DB.prepare("UPDATE missions SET points_credited = 1 WHERE id = ?")
+        .bind(id)
+        .run();
+    }
+
+    return json({ id });
+  }
+
+  // PATCH /api/missions/:id — éditer / changer le statut (Haut Conseil)
+  if (parts[2] && request.method === "PATCH") {
+    const guard = await requirePermission(env, request, "missions.manage");
+    if (guard instanceof Response) return guard;
+    const id = decodeURIComponent(parts[2]);
+
+    const existing = await env.DB.prepare(
+      `SELECT id, title, description, points_reward, money_reward, min_rank,
+              is_custom, is_confidential, status, due_at, completed_at, points_credited
+         FROM missions
+        WHERE id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        title: string;
+        description: string | null;
+        points_reward: number;
+        money_reward: number;
+        min_rank: string;
+        is_custom: number;
+        is_confidential: number;
+        status: string;
+        due_at: number | null;
+        completed_at: number | null;
+        points_credited: number;
+      }>();
+    if (!existing) return json({ error: "Mission inconnue" }, 404);
+
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("missions.confidential");
+    const body = await readJsonBody(request);
+
+    const nextConfidential =
+      body.is_confidential !== undefined
+        ? body.is_confidential
+          ? 1
+          : 0
+        : existing.is_confidential;
+
+    if ((existing.is_confidential === 1 || nextConfidential === 1) && !canConfidential) {
+      return json(
+        { error: "Accès refusé aux missions confidentielles." },
+        403,
+      );
+    }
+
+    const nextTitle = str(body.title) ?? existing.title;
+    const nextDescription =
+      body.description !== undefined ? str(body.description) : existing.description;
+    const nextPoints =
+      body.points_reward !== undefined
+        ? Math.max(0, num(body.points_reward) ?? 0)
+        : existing.points_reward;
+    const nextMoney =
+      body.money_reward !== undefined
+        ? Math.max(0, num(body.money_reward) ?? 0)
+        : existing.money_reward;
+    const nextMinRank =
+      body.min_rank !== undefined
+        ? normalizeRankId(body.min_rank)
+        : existing.min_rank;
+    const nextCustom =
+      body.is_custom !== undefined ? (body.is_custom ? 1 : 0) : existing.is_custom;
+    const nextDue =
+      body.due_at !== undefined ? num(body.due_at) : existing.due_at;
+    const rawStatus = str(body.status);
+    const nextStatus =
+      rawStatus && VALID_MISSION_STATUSES.has(rawStatus)
+        ? rawStatus
+        : existing.status;
+
+    const now = Date.now();
+    const nextCompletedAt =
+      nextStatus === "completed"
+        ? existing.completed_at ?? now
+        : existing.completed_at;
+
+    await env.DB.prepare(
+      `UPDATE missions
+          SET title           = ?,
+              description     = ?,
+              points_reward   = ?,
+              money_reward    = ?,
+              min_rank        = ?,
+              is_custom       = ?,
+              is_confidential = ?,
+              status          = ?,
+              due_at          = ?,
+              completed_at    = ?
+        WHERE id = ?`,
+    )
+      .bind(
+        nextTitle,
+        nextDescription,
+        nextPoints,
+        nextMoney,
+        nextMinRank,
+        nextCustom,
+        nextConfidential,
+        nextStatus,
+        nextDue,
+        nextCompletedAt,
+        id,
+      )
+      .run();
+
+    if (Array.isArray(body.assignee_ids)) {
+      await env.DB.prepare("DELETE FROM mission_assignments WHERE mission_id = ?")
+        .bind(id)
+        .run();
+      const assigneeIds = (body.assignee_ids as unknown[]).filter(
+        (x): x is string => typeof x === "string" && x.trim().length > 0,
+      );
+      for (const cid of assigneeIds) {
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO mission_assignments (mission_id, citizen_id, assigned_at) VALUES (?, ?, ?)",
+        )
+          .bind(id, cid, now)
+          .run();
+      }
+    }
+
+    // Crédit automatique des points à la première validation "completed"
+    let credited = false;
+    if (nextStatus === "completed" && existing.points_credited === 0) {
+      await creditMissionPoints(env, id, nextTitle, nextPoints, guard.user);
+      await env.DB.prepare("UPDATE missions SET points_credited = 1 WHERE id = ?")
+        .bind(id)
+        .run();
+      credited = true;
+    }
+
+    return json({ ok: true, credited });
+  }
+
+  // DELETE /api/missions/:id
+  if (parts[2] && request.method === "DELETE") {
+    const guard = await requirePermission(env, request, "missions.manage");
+    if (guard instanceof Response) return guard;
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      "SELECT id, is_confidential FROM missions WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; is_confidential: number }>();
+    if (!existing) return json({ error: "Mission inconnue" }, 404);
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("missions.confidential");
+    if (existing.is_confidential === 1 && !canConfidential) {
+      return json({ error: "Accès refusé aux missions confidentielles." }, 403);
+    }
+    await env.DB.prepare("DELETE FROM mission_assignments WHERE mission_id = ?")
+      .bind(id)
+      .run();
+    await env.DB.prepare("DELETE FROM missions WHERE id = ?").bind(id).run();
     return json({ ok: true });
   }
 
@@ -510,28 +1174,123 @@ async function handleSummary(
   const canViewDon = isSuper || permissions.has("donations.view") || permissions.has("donations.edit");
   const canViewGain = isSuper || permissions.has("gains.view") || permissions.has("gains.edit");
   const canViewExp = isSuper || permissions.has("expenses.view") || permissions.has("expenses.edit");
-  const canViewCit = isSuper || permissions.has("citizens.view") || permissions.has("citizens.edit");
+  const canViewCit =
+    isSuper ||
+    permissions.has("citizens.view") ||
+    permissions.has("citizens.edit") ||
+    permissions.has("points.view") ||
+    permissions.has("points.edit");
+  const canViewPoints =
+    isSuper || permissions.has("points.view") || permissions.has("points.edit");
+  const canManageMissions =
+    isSuper ||
+    permissions.has("missions.view") ||
+    permissions.has("missions.manage");
+  const canConfidential = isSuper || permissions.has("missions.confidential");
 
-  const [donRow, gainRow, expRow, citRow] = await Promise.all([
-    canViewDon
-      ? env.DB.prepare(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM donations",
-        ).first<{ n: number; total: number }>()
-      : Promise.resolve({ n: 0, total: 0 }),
-    canViewGain
-      ? env.DB.prepare(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM gains",
-        ).first<{ n: number; total: number }>()
-      : Promise.resolve({ n: 0, total: 0 }),
-    canViewExp
-      ? env.DB.prepare(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM expenses",
-        ).first<{ n: number; total: number }>()
-      : Promise.resolve({ n: 0, total: 0 }),
-    canViewCit
-      ? env.DB.prepare("SELECT COUNT(*) AS n FROM citizens").first<{ n: number }>()
-      : Promise.resolve({ n: 0 }),
-  ]);
+  const [donRow, gainRow, expRow, citRow, myRolesRes, myCitizenRow] =
+    await Promise.all([
+      canViewDon
+        ? env.DB.prepare(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM donations",
+          ).first<{ n: number; total: number }>()
+        : Promise.resolve({ n: 0, total: 0 }),
+      canViewGain
+        ? env.DB.prepare(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM gains",
+          ).first<{ n: number; total: number }>()
+        : Promise.resolve({ n: 0, total: 0 }),
+      canViewExp
+        ? env.DB.prepare(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM expenses",
+          ).first<{ n: number; total: number }>()
+        : Promise.resolve({ n: 0, total: 0 }),
+      canViewCit
+        ? env.DB.prepare("SELECT COUNT(*) AS n FROM citizens").first<{ n: number }>()
+        : Promise.resolve({ n: 0 }),
+      env.DB.prepare(
+        `SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+          WHERE ur.user_id = ? ORDER BY r.is_super DESC, r.name COLLATE NOCASE`,
+      )
+        .bind(user.discord_id)
+        .all<{ name: string }>(),
+      env.DB.prepare(
+        "SELECT id, name, title, rank_id, points FROM citizens WHERE discord_id = ? LIMIT 1",
+      )
+        .bind(user.discord_id)
+        .first<{
+          id: string;
+          name: string;
+          title: string | null;
+          rank_id: string | null;
+          points: number | null;
+        }>(),
+    ]);
+
+  const myRoles = (myRolesRes.results ?? []).map((r) => r.name);
+
+  let myMissionsCompleted = 0;
+  let myMissionsActive = 0;
+  if (myCitizenRow) {
+    const myStats = await env.DB.prepare(
+      `SELECT
+         SUM(CASE WHEN m.status = 'completed' THEN 1 ELSE 0 END) AS completed,
+         SUM(CASE WHEN m.status IN ('open', 'in_progress') THEN 1 ELSE 0 END) AS active
+       FROM mission_assignments ma
+       JOIN missions m ON m.id = ma.mission_id
+      WHERE ma.citizen_id = ?`,
+    )
+      .bind(myCitizenRow.id)
+      .first<{ completed: number | null; active: number | null }>();
+    myMissionsCompleted = myStats?.completed ?? 0;
+    myMissionsActive = myStats?.active ?? 0;
+  }
+
+  let missionsSummary: {
+    open: number;
+    in_progress: number;
+    completed: number;
+    my_active: number;
+  } = { open: 0, in_progress: 0, completed: 0, my_active: myMissionsActive };
+
+  if (canManageMissions) {
+    const cond = canConfidential ? "" : "WHERE is_confidential = 0";
+    const mStats = await env.DB.prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_n,
+         SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_n,
+         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_n
+       FROM missions ${cond}`,
+    ).first<{
+      open_n: number | null;
+      in_progress_n: number | null;
+      completed_n: number | null;
+    }>();
+    missionsSummary = {
+      open: mStats?.open_n ?? 0,
+      in_progress: mStats?.in_progress_n ?? 0,
+      completed: mStats?.completed_n ?? 0,
+      my_active: myMissionsActive,
+    };
+  }
+
+  let rankAlerts: { eligible: number; demote: number } | null = null;
+  if (canViewPoints) {
+    const allC = await env.DB.prepare(
+      "SELECT rank_id, points FROM citizens",
+    ).all<{ rank_id: string | null; points: number | null }>();
+    let eligible = 0;
+    let demote = 0;
+    for (const c of allC.results ?? []) {
+      const st = computeRankStatus(normalizeRankId(c.rank_id), c.points ?? 0);
+      if (st === "eligible") eligible++;
+      else if (st === "demote") demote++;
+    }
+    rankAlerts = { eligible, demote };
+  }
+
+  const myRankId = myCitizenRow ? normalizeRankId(myCitizenRow.rank_id) : null;
+  const myPts = myCitizenRow?.points ?? 0;
 
   // Solde = (dons + gains) - dépenses, calculé seulement si le user voit TOUT
   const canSeeBalance = canViewDon && canViewGain && canViewExp;
@@ -544,6 +1303,24 @@ async function handleSummary(
     balance: canSeeBalance
       ? (donRow?.total ?? 0) + (gainRow?.total ?? 0) - (expRow?.total ?? 0)
       : null,
+    missions: missionsSummary,
+    rankAlerts,
+    myProfile: {
+      roles: myRoles,
+      citizen: myCitizenRow
+        ? {
+            id: myCitizenRow.id,
+            name: myCitizenRow.name,
+            title: myCitizenRow.title,
+            rank_id: myRankId!,
+            missions_completed: myMissionsCompleted,
+            points: canViewPoints ? myPts : null,
+            rank_status: canViewPoints
+              ? computeRankStatus(myRankId!, myPts)
+              : null,
+          }
+        : null,
+    },
   });
 }
 
@@ -912,8 +1689,35 @@ async function ensureSchema(env: Env) {
        PRIMARY KEY (user_id, role_id)
      )`,
     `CREATE TABLE IF NOT EXISTS citizens (
-       id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT, discord_id TEXT,
-       notes TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+       id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT,
+       rank_id TEXT NOT NULL DEFAULT 'citoyen',
+       points INTEGER NOT NULL DEFAULT 0,
+       discord_id TEXT, notes TEXT,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS point_history (
+       id TEXT PRIMARY KEY, citizen_id TEXT NOT NULL,
+       delta INTEGER NOT NULL, balance_after INTEGER NOT NULL,
+       reason TEXT, mission_id TEXT,
+       created_by TEXT NOT NULL, created_by_name TEXT,
+       created_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS missions (
+       id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT,
+       points_reward INTEGER NOT NULL DEFAULT 0,
+       money_reward INTEGER NOT NULL DEFAULT 0,
+       min_rank TEXT NOT NULL DEFAULT 'citoyen',
+       is_custom INTEGER NOT NULL DEFAULT 0,
+       is_confidential INTEGER NOT NULL DEFAULT 0,
+       status TEXT NOT NULL DEFAULT 'open',
+       due_at INTEGER, created_by TEXT NOT NULL,
+       created_at INTEGER NOT NULL, completed_at INTEGER,
+       points_credited INTEGER NOT NULL DEFAULT 0
+     )`,
+    `CREATE TABLE IF NOT EXISTS mission_assignments (
+       mission_id TEXT NOT NULL, citizen_id TEXT NOT NULL,
+       assigned_at INTEGER NOT NULL,
+       PRIMARY KEY (mission_id, citizen_id)
      )`,
     `CREATE TABLE IF NOT EXISTS donations (
        id TEXT PRIMARY KEY, citizen_id TEXT, citizen_label TEXT,
@@ -933,6 +1737,19 @@ async function ensureSchema(env: Env) {
      )`,
   ];
   for (const s of stmts) await env.DB.prepare(s).run();
+
+  // Migrations douces sur les bases existantes (colonnes ajoutées à citizens)
+  const alters = [
+    "ALTER TABLE citizens ADD COLUMN rank_id TEXT NOT NULL DEFAULT 'citoyen'",
+    "ALTER TABLE citizens ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
+  ];
+  for (const a of alters) {
+    try {
+      await env.DB.prepare(a).run();
+    } catch {
+      // colonne déjà présente
+    }
+  }
 }
 
 async function readJsonBody(

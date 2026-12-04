@@ -11,8 +11,13 @@ export const CURRENCY_SHORT = "⚜"; // symbole doré compact
 /* Libellé des permissions, pour l'admin et les tooltips. */
 export const PERMISSION_LABELS: Record<string, string> = {
   manage_users: "Gérer utilisateurs & rôles",
-  "citizens.view": "Voir les citoyens",
-  "citizens.edit": "Modifier les citoyens",
+  "citizens.view": "Voir les Skyborns",
+  "citizens.edit": "Ajouter / modifier les Skyborns",
+  "points.view": "Voir les points & historiques",
+  "points.edit": "Ajouter / retirer / modifier les points & rangs",
+  "missions.view": "Voir toutes les missions (hors confidentielles)",
+  "missions.manage": "Créer / modifier / valider les missions",
+  "missions.confidential": "Voir & gérer les missions confidentielles",
   "donations.view": "Voir les dons",
   "donations.edit": "Enregistrer / modifier les dons",
   "gains.view": "Voir les gains",
@@ -27,19 +32,31 @@ export const PERMISSION_GROUPS: Array<{
   perms: Array<{ key: string; view?: boolean }>;
 }> = [
   {
-    title: "Citoyens",
+    title: "Skyborns (Membres)",
     perms: [{ key: "citizens.view" }, { key: "citizens.edit" }],
   },
   {
-    title: "Dons",
+    title: "Points & Rangs",
+    perms: [{ key: "points.view" }, { key: "points.edit" }],
+  },
+  {
+    title: "Missions",
+    perms: [
+      { key: "missions.view" },
+      { key: "missions.manage" },
+      { key: "missions.confidential" },
+    ],
+  },
+  {
+    title: "Économie — Dons",
     perms: [{ key: "donations.view" }, { key: "donations.edit" }],
   },
   {
-    title: "Gains",
+    title: "Économie — Gains",
     perms: [{ key: "gains.view" }, { key: "gains.edit" }],
   },
   {
-    title: "Dépenses",
+    title: "Économie — Dépenses",
     perms: [{ key: "expenses.view" }, { key: "expenses.edit" }],
   },
   {

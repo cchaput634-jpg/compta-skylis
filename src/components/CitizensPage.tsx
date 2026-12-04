@@ -1,27 +1,56 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Award,
+  BookOpen,
+  History,
+  Minus,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   createCitizen,
   deleteCitizen,
+  fetchCitizenPoints,
   fetchCitizens,
   fetchRoleOptions,
   fetchUserOptions,
+  mutateCitizenPoints,
   updateCitizen,
   type RoleOption,
   type UserOption,
 } from "@/lib/api";
-import type { Citizen } from "@/types";
+import { getNextRank, getPrevRank, getRank, RANKS, type RankId } from "@/lib/ranks";
+import { formatDate } from "@/lib/format";
+import type { Citizen, CitizenPointsResponse } from "@/types";
 
 interface Props {
   canEdit: boolean;
+  canViewPoints: boolean;
+  canEditPoints: boolean;
 }
 
-export function CitizensPage({ canEdit }: Props) {
+const nf = new Intl.NumberFormat("fr-FR");
+
+export function CitizensPage({ canEdit, canViewPoints, canEditPoints }: Props) {
   const [citizens, setCitizens] = useState<Citizen[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Citizen | "new" | null>(null);
+  const [pointsTarget, setPointsTarget] = useState<Citizen | null>(null);
+  const [showRankGuide, setShowRankGuide] = useState(false);
+
   const [query, setQuery] = useState("");
+  const [rankFilter, setRankFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const showPointsCol = canViewPoints || canEditPoints;
 
   async function refresh() {
     setLoading(true);
@@ -33,37 +62,57 @@ export function CitizensPage({ canEdit }: Props) {
   }, []);
 
   async function handleDelete(c: Citizen) {
-    if (!confirm(`Retirer « ${c.name} » du registre des citoyens ?`)) return;
+    if (!confirm(`Retirer « ${c.name} » du registre des Skyborns ?`)) return;
     await deleteCitizen(c.id);
     await refresh();
   }
 
-  const filtered = query.trim()
-    ? citizens.filter((c) => {
-        const h = `${c.name} ${c.title ?? ""} ${c.discord_id ?? ""}`.toLowerCase();
-        return h.includes(query.trim().toLowerCase());
-      })
-    : citizens;
+  const counts = useMemo(() => {
+    let eligible = 0;
+    let demote = 0;
+    for (const c of citizens) {
+      if (c.rank_status === "eligible") eligible++;
+      if (c.rank_status === "demote") demote++;
+    }
+    return { eligible, demote };
+  }, [citizens]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return citizens.filter((c) => {
+      if (rankFilter !== "all" && c.rank_id !== rankFilter) return false;
+      if (showPointsCol && statusFilter !== "all" && c.rank_status !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const rankName = getRank(c.rank_id).name;
+      const h = `${c.name} ${rankName} ${c.title ?? ""} ${c.roles.join(" ")} ${c.discord_id ?? ""}`.toLowerCase();
+      return h.includes(q);
+    });
+  }, [citizens, query, rankFilter, statusFilter, showPointsCol]);
+
+  const colCount = 4 + (showPointsCol ? 1 : 0) + (canEdit || showPointsCol ? 1 : 0);
 
   return (
     <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl text-sky-gradient tracking-wider title-shimmer">
-            Registre des Citoyens
+            Registre des Skyborns
           </h1>
           <p className="text-ink-soft italic mt-1">
-            Les âmes inscrites au Trésor.
+            Membres de la nation, rangs et rôles du Conseil.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Rechercher…"
-            className="input max-w-[220px]"
-          />
+        <div className="flex items-center flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowRankGuide((v) => !v)}
+            className="btn-ghost"
+          >
+            <BookOpen className="h-4 w-4" />
+            <span>Grille des rangs</span>
+          </button>
           {canEdit && (
             <button
               type="button"
@@ -71,11 +120,123 @@ export function CitizensPage({ canEdit }: Props) {
               className="btn-gold"
             >
               <Plus className="h-4 w-4" />
-              <span>Nouveau citoyen</span>
+              <span>Nouveau Skyborn</span>
             </button>
           )}
         </div>
       </div>
+
+      {/* Grille des rangs dépliable */}
+      <AnimatePresence>
+        {showRankGuide && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden mt-4"
+          >
+            <div className="card-gold p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Award className="h-4 w-4 text-gold-700" />
+                  <h2 className="font-display text-lg text-gold-gradient tracking-wider">
+                    Hiérarchie des Rangs
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRankGuide(false)}
+                  className="text-sky-700/70 hover:text-sky-900"
+                  aria-label="Fermer la grille"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="overflow-x-auto fancy-scroll">
+                <table className="data-table text-sm">
+                  <thead>
+                    <tr>
+                      <th>Rang</th>
+                      {showPointsCol && <th>Points requis</th>}
+                      <th>Condition supplémentaire</th>
+                      <th>Débloque</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {RANKS.map((r) => (
+                      <tr key={r.id}>
+                        <td>
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border ${r.badgeClass}`}
+                          >
+                            {r.name}
+                          </span>
+                        </td>
+                        {showPointsCol && (
+                          <td className="font-display font-semibold text-gold-700">
+                            {nf.format(r.pointsRequired)} pts
+                          </td>
+                        )}
+                        <td className="text-ink-soft">{r.extraCondition}</td>
+                        <td className="text-ink">{r.unlocks}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Filtres */}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Rechercher un Skyborn, rôle…"
+          className="input max-w-[240px]"
+        />
+        <select
+          className="select max-w-[180px]"
+          value={rankFilter}
+          onChange={(e) => setRankFilter(e.target.value)}
+        >
+          <option value="all">Tous les rangs</option>
+          {RANKS.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+
+        {showPointsCol && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <FilterPill
+              active={statusFilter === "all"}
+              onClick={() => setStatusFilter("all")}
+            >
+              Tous ({citizens.length})
+            </FilterPill>
+            <FilterPill
+              active={statusFilter === "eligible"}
+              onClick={() => setStatusFilter("eligible")}
+              tone="emerald"
+            >
+              Éligibles ({counts.eligible})
+            </FilterPill>
+            <FilterPill
+              active={statusFilter === "demote"}
+              onClick={() => setStatusFilter("demote")}
+              tone="red"
+            >
+              À rétrograder ({counts.demote})
+            </FilterPill>
+          </div>
+        )}
+      </div>
+
       <hr className="section-divider" />
 
       <div className="card overflow-hidden">
@@ -83,71 +244,174 @@ export function CitizensPage({ canEdit }: Props) {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Nom</th>
-                <th>Titre</th>
-                <th>Discord</th>
-                <th>Notes</th>
-                {canEdit && <th className="w-32 text-right">Actions</th>}
+                <th>Skyborn</th>
+                <th>Rang</th>
+                <th>Rôle(s)</th>
+                <th>Missions</th>
+                {showPointsCol && <th>Points & Statut</th>}
+                {(canEdit || showPointsCol) && (
+                  <th className="w-40 text-right">Actions</th>
+                )}
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={canEdit ? 5 : 4} className="text-center text-ink-soft py-6">
+                  <td colSpan={colCount} className="text-center text-ink-soft py-6">
                     Chargement…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canEdit ? 5 : 4} className="text-center text-ink-soft py-6 italic">
-                    Aucun citoyen inscrit pour l'instant.
+                  <td
+                    colSpan={colCount}
+                    className="text-center text-ink-soft py-6 italic"
+                  >
+                    Aucun Skyborn ne correspond à ces critères.
                   </td>
                 </tr>
               ) : (
-                filtered.map((c) => (
-                  <tr key={c.id}>
-                    <td className="font-medium">{c.name}</td>
-                    <td>
-                      {c.title ? (
-                        <span className="badge-gold badge">{c.title}</span>
-                      ) : (
-                        <span className="text-ink-soft/60">—</span>
-                      )}
-                    </td>
-                    <td className="text-sm">
-                      {c.discord_id ? (
-                        <code className="text-sky-700">{c.discord_id}</code>
-                      ) : (
-                        <span className="text-ink-soft/60">—</span>
-                      )}
-                    </td>
-                    <td className="text-sm text-ink-soft max-w-sm truncate">
-                      {c.notes || "—"}
-                    </td>
-                    {canEdit && (
-                      <td className="text-right">
-                        <div className="inline-flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditing(c)}
-                            className="btn-ghost"
-                            aria-label="Modifier"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(c)}
-                            className="btn-danger"
-                            aria-label="Supprimer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                filtered.map((c) => {
+                  const rank = getRank(c.rank_id);
+                  const nextRank = getNextRank(c.rank_id);
+                  const effectiveRoles =
+                    c.roles.length > 0
+                      ? c.roles
+                      : c.title
+                        ? [c.title]
+                        : [];
+
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <div className="font-medium">{c.name}</div>
+                        {c.notes && (
+                          <div className="text-xs text-ink-soft max-w-xs truncate">
+                            {c.notes}
+                          </div>
+                        )}
                       </td>
-                    )}
-                  </tr>
-                ))
+                      <td>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border ${rank.badgeClass}`}
+                        >
+                          {rank.name}
+                        </span>
+                      </td>
+                      <td>
+                        {effectiveRoles.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {effectiveRoles.map((roleName) => (
+                              <span key={roleName} className="badge-gold badge text-xs">
+                                {roleName}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-ink-soft/60 text-sm">—</span>
+                        )}
+                      </td>
+                      <td className="text-sm">
+                        <span className="font-medium">{c.missions_completed}</span>
+                        {nextRank && (
+                          <span className="text-xs text-ink-soft">
+                            {" "}
+                            / {nextRank.missionsRequired}
+                          </span>
+                        )}
+                      </td>
+                      {showPointsCol && (
+                        <td>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-display font-semibold text-sky-900">
+                              {nf.format(c.points ?? 0)} pts
+                            </span>
+                            {c.rank_status === "eligible" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 border border-emerald-300 font-medium">
+                                <ArrowUpCircle className="h-3 w-3" />
+                                Éligible{nextRank ? ` → ${nextRank.name}` : ""}
+                              </span>
+                            )}
+                            {c.rank_status === "demote" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-800 border border-red-300 font-medium">
+                                <AlertTriangle className="h-3 w-3" />
+                                À rétrograder
+                              </span>
+                            )}
+                          </div>
+                          {nextRank && c.points !== null && (
+                            <div className="mt-1 flex items-center gap-2">
+                              <div className="h-1.5 w-28 bg-sky-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    c.rank_status === "demote"
+                                      ? "bg-red-500"
+                                      : c.rank_status === "eligible"
+                                        ? "bg-emerald-500"
+                                        : "bg-sky-500"
+                                  }`}
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      Math.max(
+                                        0,
+                                        Math.round(
+                                          (c.points / nextRank.pointsRequired) * 100,
+                                        ),
+                                      ),
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="text-[11px] text-ink-soft">
+                                / {nf.format(nextRank.pointsRequired)}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      )}
+                      {(canEdit || showPointsCol) && (
+                        <td className="text-right">
+                          <div className="inline-flex gap-1.5">
+                            {showPointsCol && (
+                              <button
+                                type="button"
+                                onClick={() => setPointsTarget(c)}
+                                className="btn-ghost"
+                                title="Points & Historique"
+                              >
+                                <History className="h-3.5 w-3.5" />
+                                <span className="hidden md:inline text-xs">
+                                  Points
+                                </span>
+                              </button>
+                            )}
+                            {canEdit && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditing(c)}
+                                  className="btn-ghost"
+                                  aria-label="Modifier"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(c)}
+                                  className="btn-danger"
+                                  aria-label="Supprimer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -166,9 +430,392 @@ export function CitizensPage({ canEdit }: Props) {
           />
         )}
       </AnimatePresence>
+
+      <AnimatePresence>
+        {pointsTarget && (
+          <PointsHistoryModal
+            citizen={pointsTarget}
+            canEditPoints={canEditPoints}
+            onClose={() => setPointsTarget(null)}
+            onUpdated={async () => {
+              const updatedList = await fetchCitizens();
+              setCitizens(updatedList);
+              const fresh = updatedList.find((x) => x.id === pointsTarget.id);
+              if (fresh) setPointsTarget(fresh);
+            }}
+          />
+        )}
+      </AnimatePresence>
     </section>
   );
 }
+
+function FilterPill({
+  active,
+  onClick,
+  tone = "sky",
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  tone?: "sky" | "emerald" | "red";
+  children: React.ReactNode;
+}) {
+  const activeStyles =
+    tone === "emerald"
+      ? "bg-emerald-600 text-white border-emerald-600"
+      : tone === "red"
+        ? "bg-red-600 text-white border-red-600"
+        : "bg-sky-700 text-white border-sky-700";
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
+        active
+          ? activeStyles
+          : "bg-white/70 text-sky-800 border-sky-300/70 hover:bg-white"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* =========================================================
+   MODAL POINTS & HISTORIQUE (Seraph & Lunio)
+   ========================================================= */
+
+function PointsHistoryModal({
+  citizen,
+  canEditPoints,
+  onClose,
+  onUpdated,
+}: {
+  citizen: Citizen;
+  canEditPoints: boolean;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+}) {
+  const [data, setData] = useState<CitizenPointsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [mode, setMode] = useState<"add" | "remove" | "set">("add");
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadHistory() {
+    setLoading(true);
+    setData(await fetchCitizenPoints(citizen.id));
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    void loadHistory();
+  }, [citizen.id]);
+
+  const currentRank = getRank(data?.rank_id ?? citizen.rank_id);
+  const nextRank = getNextRank(currentRank.id);
+  const prevRank = getPrevRank(currentRank.id);
+  const currentPoints = data?.points ?? citizen.points ?? 0;
+  const status = data?.rank_status ?? citizen.rank_status ?? "ok";
+
+  async function handlePointSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed = Number(amount);
+    if (!Number.isFinite(parsed) || parsed < 0 || (mode !== "set" && parsed <= 0)) {
+      setError("Indique un nombre de points valide.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const res = await mutateCitizenPoints(citizen.id, {
+      mode,
+      amount: Math.round(parsed),
+      reason: reason.trim() || undefined,
+    });
+    if ("error" in res) {
+      setError(res.error);
+      setSaving(false);
+      return;
+    }
+    setAmount("");
+    setReason("");
+    setSaving(false);
+    await Promise.all([loadHistory(), onUpdated()]);
+  }
+
+  async function handleRankChange(newRankId: RankId) {
+    setSaving(true);
+    await updateCitizen(citizen.id, { rank_id: newRankId });
+    setSaving(false);
+    await Promise.all([loadHistory(), onUpdated()]);
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-sky-900/40 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.95, y: 20, opacity: 0 }}
+        animate={{ scale: 1, y: 0, opacity: 1 }}
+        exit={{ scale: 0.95, y: 20, opacity: 0 }}
+        onClick={(e) => e.stopPropagation()}
+        className="card relative w-full max-w-2xl max-h-[90vh] flex flex-col p-0"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fermer"
+          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50 z-10"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <header className="px-6 pt-6 pb-4 border-b border-sky-200">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="font-display text-2xl text-sky-gradient tracking-wider">
+              {citizen.name}
+            </h2>
+            <span
+              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border ${currentRank.badgeClass}`}
+            >
+              {currentRank.name}
+            </span>
+          </div>
+          <div className="mt-2 flex items-center gap-3 flex-wrap">
+            <span className="font-display text-xl text-gold-gradient">
+              {nf.format(currentPoints)} pts
+            </span>
+            <span className="text-xs text-ink-soft">
+              · {citizen.missions_completed} mission
+              {citizen.missions_completed > 1 ? "s" : ""} terminée
+              {citizen.missions_completed > 1 ? "s" : ""}
+            </span>
+            {status === "eligible" && nextRank && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 border border-emerald-300 font-medium">
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                Éligible au rang {nextRank.name}
+              </span>
+            )}
+            {status === "demote" && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-red-100 text-red-800 border border-red-300 font-medium">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Sous le seuil ({nf.format(currentRank.pointsRequired)} pts) — À
+                rétrograder
+              </span>
+            )}
+          </div>
+
+          {/* Condition du prochain rang */}
+          {nextRank && (
+            <div className="mt-3 p-2.5 rounded-lg bg-sky-50/80 border border-sky-200/80 text-xs text-ink-soft">
+              <span className="font-semibold text-sky-900">
+                Prochain palier ({nextRank.name} — {nf.format(nextRank.pointsRequired)}{" "}
+                pts) :
+              </span>{" "}
+              {nextRank.extraCondition}
+            </div>
+          )}
+
+          {/* Actions rapides de promotion / rétrogradation */}
+          {canEditPoints && (
+            <div className="mt-3 flex items-center gap-2 flex-wrap">
+              {status === "eligible" && nextRank && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleRankChange(nextRank.id)}
+                  className="btn-gold text-xs py-1.5"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Valider promotion → {nextRank.name}
+                </button>
+              )}
+              {status === "demote" && prevRank && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleRankChange(prevRank.id)}
+                  className="btn-danger text-xs py-1.5"
+                >
+                  <ArrowDownCircle className="h-3.5 w-3.5" />
+                  Rétrograder → {prevRank.name}
+                </button>
+              )}
+              <div className="flex items-center gap-1.5 ml-auto">
+                <span className="text-xs text-ink-soft">Rang manuel :</span>
+                <select
+                  className="select py-1 text-xs w-auto"
+                  value={currentRank.id}
+                  disabled={saving}
+                  onChange={(e) => handleRankChange(e.target.value as RankId)}
+                >
+                  {RANKS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+        </header>
+
+        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-5 fancy-scroll">
+          {/* Formulaire d'ajout / retrait / modification de points */}
+          {canEditPoints && (
+            <form
+              onSubmit={handlePointSubmit}
+              className="p-4 rounded-xl bg-white/80 border border-sky-200 space-y-3"
+            >
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setMode("add")}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    mode === "add"
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-white text-sky-800 border-sky-200 hover:bg-sky-50"
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Ajouter
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("remove")}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    mode === "remove"
+                      ? "bg-red-600 text-white border-red-600"
+                      : "bg-white text-sky-800 border-sky-200 hover:bg-sky-50"
+                  }`}
+                >
+                  <Minus className="h-3.5 w-3.5" /> Retirer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("set")}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    mode === "set"
+                      ? "bg-sky-700 text-white border-sky-700"
+                      : "bg-white text-sky-800 border-sky-200 hover:bg-sky-50"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" /> Définir le total
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="label text-xs">
+                    {mode === "set" ? "Nouveau total" : "Points"}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    className="input"
+                    placeholder={mode === "set" ? String(currentPoints) : "Ex: 150"}
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="label text-xs">Motif (recommandé)</label>
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Ex: Aide volontaire, Participation réunion…"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="btn-primary text-sm"
+                >
+                  {saving ? "Application…" : "Appliquer"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Historique des mouvements */}
+          <div>
+            <h3 className="font-display text-sm uppercase tracking-wider text-sky-800 mb-2">
+              Historique des points
+            </h3>
+            {loading ? (
+              <div className="text-center text-ink-soft py-4 text-sm">
+                Chargement…
+              </div>
+            ) : !data || data.history.length === 0 ? (
+              <div className="text-center text-ink-soft italic py-4 text-sm">
+                Aucun mouvement de points enregistré pour ce Skyborn.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {data.history.map((h) => (
+                  <div
+                    key={h.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-lg bg-white/75 border border-sky-200/70"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-ink">
+                        {h.reason || "Mouvement de points"}
+                      </div>
+                      <div className="text-xs text-ink-soft">
+                        {formatDate(h.created_at)}
+                        {h.created_by_name ? ` · par ${h.created_by_name}` : ""}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div
+                        className={`font-display font-semibold ${
+                          h.delta > 0
+                            ? "text-emerald-700"
+                            : h.delta < 0
+                              ? "text-red-700"
+                              : "text-ink-soft"
+                        }`}
+                      >
+                        {h.delta > 0 ? `+${nf.format(h.delta)}` : nf.format(h.delta)} pts
+                      </div>
+                      <div className="text-[11px] text-ink-soft">
+                        Solde : {nf.format(h.balance_after)} pts
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/* =========================================================
+   MODAL CRÉATION / ÉDITION SKYBORN
+   ========================================================= */
 
 function CitizenFormModal({
   citizen,
@@ -180,8 +827,7 @@ function CitizenFormModal({
   onSaved: () => void;
 }) {
   const [name, setName] = useState(citizen?.name ?? "");
-  // Le "Titre" stocke le NOM du rôle choisi (pas son id), pour rester
-  // lisible si le rôle est renommé/supprimé plus tard.
+  const [rankId, setRankId] = useState<RankId>(citizen?.rank_id ?? "citoyen");
   const [title, setTitle] = useState(citizen?.title ?? "");
   const [discordId, setDiscordId] = useState(citizen?.discord_id ?? "");
   const [notes, setNotes] = useState(citizen?.notes ?? "");
@@ -216,6 +862,7 @@ function CitizenFormModal({
     setError(null);
     const payload = {
       name: name.trim(),
+      rank_id: rankId,
       title: title.trim() || undefined,
       discord_id: discordId.trim() || undefined,
       notes: notes.trim() || undefined,
@@ -258,7 +905,7 @@ function CitizenFormModal({
           <X className="h-4 w-4" />
         </button>
         <h2 className="font-display text-2xl text-sky-gradient tracking-wider">
-          {citizen ? "Modifier un citoyen" : "Nouveau citoyen"}
+          {citizen ? "Modifier un Skyborn" : "Nouveau Skyborn"}
         </h2>
         <hr className="section-divider" />
         <div className="space-y-3">
@@ -272,27 +919,18 @@ function CitizenFormModal({
             />
           </div>
           <div>
-            <label className="label">Titre / Rang</label>
+            <label className="label">Rang (indicatif)</label>
             <select
               className="select"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              disabled={optionsLoading}
+              value={rankId}
+              onChange={(e) => setRankId(e.target.value as RankId)}
             >
-              <option value="">— Aucun —</option>
-              {/* Garde l'ancienne valeur si elle ne matche plus un rôle */}
-              {title && !roles.some((r) => r.name === title) && (
-                <option value={title}>{title} (ancien)</option>
-              )}
-              {roles.map((r) => (
-                <option key={r.id} value={r.name}>
+              {RANKS.map((r) => (
+                <option key={r.id} value={r.id}>
                   {r.name}
                 </option>
               ))}
             </select>
-            <p className="text-xs text-ink-soft mt-1 italic">
-              Les titres viennent des rôles créés dans l'administration.
-            </p>
           </div>
           <div>
             <label className="label">Compte Discord lié</label>
@@ -303,7 +941,6 @@ function CitizenFormModal({
               disabled={optionsLoading}
             >
               <option value="">— Aucun —</option>
-              {/* Garde l'ancienne valeur si elle ne matche plus un user connu */}
               {discordId &&
                 !users.some((u) => u.discord_id === discordId) && (
                   <option value={discordId}>
@@ -317,8 +954,28 @@ function CitizenFormModal({
               ))}
             </select>
             <p className="text-xs text-ink-soft mt-1 italic">
-              Liste des personnes qui se sont déjà connectées au site.
+              Lie le compte Discord pour afficher automatiquement ses rôles admin
+              et lui donner accès à ses missions.
             </p>
+          </div>
+          <div>
+            <label className="label">Rôle affiché (si pas de compte Discord lié)</label>
+            <select
+              className="select"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              disabled={optionsLoading}
+            >
+              <option value="">— Aucun —</option>
+              {title && !roles.some((r) => r.name === title) && (
+                <option value={title}>{title} (ancien)</option>
+              )}
+              {roles.map((r) => (
+                <option key={r.id} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="label">Notes</label>

@@ -5,14 +5,19 @@
 import type {
   AdminUser,
   Citizen,
+  CitizenPointsResponse,
   Donation,
   Expense,
   Gain,
   MeResponse,
+  Mission,
+  MissionStatus,
+  RankStatus,
   Role,
   Summary,
   TopDonor,
 } from "@/types";
+import type { RankId } from "@/lib/ranks";
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T | null> {
   try {
@@ -100,6 +105,7 @@ export async function fetchCitizens(): Promise<Citizen[]> {
 export async function createCitizen(data: {
   name: string;
   title?: string;
+  rank_id?: RankId;
   discord_id?: string;
   notes?: string;
 }): Promise<{ id: string } | { error: string }> {
@@ -113,7 +119,13 @@ export async function createCitizen(data: {
 
 export async function updateCitizen(
   id: string,
-  patch: { name?: string; title?: string; discord_id?: string; notes?: string },
+  patch: {
+    name?: string;
+    title?: string;
+    rank_id?: RankId;
+    discord_id?: string;
+    notes?: string;
+  },
 ): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/citizens/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -124,6 +136,94 @@ export async function updateCitizen(
 
 export async function deleteCitizen(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/citizens/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/* ===== Points & Historique par Skyborn (Seraph / Lunio) ===== */
+
+export async function fetchCitizenPoints(
+  citizenId: string,
+): Promise<CitizenPointsResponse | null> {
+  return apiJson<CitizenPointsResponse>(
+    `/api/citizens/${encodeURIComponent(citizenId)}/points`,
+  );
+}
+
+export async function mutateCitizenPoints(
+  citizenId: string,
+  payload: { mode: "add" | "remove" | "set"; amount: number; reason?: string },
+): Promise<
+  | { points: number; delta: number; rank_id: RankId; rank_status: RankStatus }
+  | { error: string }
+> {
+  const res = await apiJsonOrError<{
+    points: number;
+    delta: number;
+    rank_id: RankId;
+    rank_status: RankStatus;
+  }>(`/api/citizens/${encodeURIComponent(citizenId)}/points`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+/* ===== Missions ===== */
+
+export async function fetchMissions(): Promise<Mission[]> {
+  return (await apiJson<Mission[]>("/api/missions")) ?? [];
+}
+
+export async function createMission(data: {
+  title: string;
+  description?: string;
+  points_reward?: number;
+  money_reward?: number;
+  min_rank?: RankId;
+  is_custom?: boolean;
+  is_confidential?: boolean;
+  status?: MissionStatus;
+  due_at?: number | null;
+  assignee_ids?: string[];
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/missions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateMission(
+  id: string,
+  patch: {
+    title?: string;
+    description?: string | null;
+    points_reward?: number;
+    money_reward?: number;
+    min_rank?: RankId;
+    is_custom?: boolean;
+    is_confidential?: boolean;
+    status?: MissionStatus;
+    due_at?: number | null;
+    assignee_ids?: string[];
+  },
+): Promise<{ ok: boolean; credited?: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean; credited?: boolean }>(
+    `/api/missions/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteMission(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/missions/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

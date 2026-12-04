@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS roles (
 
 -- Permissions utilisées :
 --   manage_users, citizens.view, citizens.edit,
---   donations.view, donations.edit, expenses.view, expenses.edit
+--   points.view, points.edit,
+--   missions.manage, missions.confidential,
+--   donations.view, donations.edit, gains.view, gains.edit, expenses.view, expenses.edit
 CREATE TABLE IF NOT EXISTS role_permissions (
   role_id    TEXT NOT NULL,
   permission TEXT NOT NULL,
@@ -42,12 +44,14 @@ CREATE TABLE IF NOT EXISTS user_roles (
   PRIMARY KEY (user_id, role_id)
 );
 
-/* ===== Citoyens de Skylis ===== */
+/* ===== Skyborns (Citoyens de Skylis) ===== */
 CREATE TABLE IF NOT EXISTS citizens (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
-  title       TEXT,                -- rang / titre (ex. "Zéphyr", "Dignitaire")
-  discord_id  TEXT,                -- compte Discord lié (optionnel)
+  title       TEXT,                          -- titre secondaire optionnel
+  rank_id     TEXT NOT NULL DEFAULT 'citoyen', -- rang indicatif (citoyen, eveille, aspirant, confirme, herault, eminence)
+  points      INTEGER NOT NULL DEFAULT 0,    -- points accumulés (visibles/gérables par Seraph & Lunio)
+  discord_id  TEXT,                          -- compte Discord lié (rôles admin + accès personnel)
   notes       TEXT,
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
@@ -55,6 +59,53 @@ CREATE TABLE IF NOT EXISTS citizens (
 
 CREATE INDEX IF NOT EXISTS idx_citizens_name ON citizens(name);
 CREATE INDEX IF NOT EXISTS idx_citizens_discord ON citizens(discord_id);
+
+/* ===== Historique des points par Skyborn ===== */
+CREATE TABLE IF NOT EXISTS point_history (
+  id              TEXT PRIMARY KEY,
+  citizen_id      TEXT NOT NULL,
+  delta           INTEGER NOT NULL,          -- +X ou -X
+  balance_after   INTEGER NOT NULL,
+  reason          TEXT,
+  mission_id      TEXT,                      -- lié à une mission si crédit automatique
+  created_by      TEXT NOT NULL,             -- discord_id de l'auteur
+  created_by_name TEXT,                      -- username au moment de l'action
+  created_at      INTEGER NOT NULL,
+  FOREIGN KEY (citizen_id) REFERENCES citizens(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_point_history_citizen ON point_history(citizen_id, created_at DESC);
+
+/* ===== Missions ===== */
+CREATE TABLE IF NOT EXISTS missions (
+  id              TEXT PRIMARY KEY,
+  title           TEXT NOT NULL,
+  description     TEXT,
+  points_reward   INTEGER NOT NULL DEFAULT 0,
+  money_reward    INTEGER NOT NULL DEFAULT 0,
+  min_rank        TEXT NOT NULL DEFAULT 'citoyen',
+  is_custom       INTEGER NOT NULL DEFAULT 0, -- mission personnalisée (Aspirant+)
+  is_confidential INTEGER NOT NULL DEFAULT 0, -- réservée à Seraph / Lunio / Astra (hors Lunos)
+  status          TEXT NOT NULL DEFAULT 'open', -- open, in_progress, completed, failed
+  due_at          INTEGER,
+  created_by      TEXT NOT NULL,
+  created_at      INTEGER NOT NULL,
+  completed_at    INTEGER,
+  points_credited INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_missions_status ON missions(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mission_assignments (
+  mission_id  TEXT NOT NULL,
+  citizen_id  TEXT NOT NULL,
+  assigned_at INTEGER NOT NULL,
+  PRIMARY KEY (mission_id, citizen_id),
+  FOREIGN KEY (mission_id) REFERENCES missions(id) ON DELETE CASCADE,
+  FOREIGN KEY (citizen_id) REFERENCES citizens(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_mission_assignments_citizen ON mission_assignments(citizen_id);
 
 /* ===== Dons (entrées) ===== */
 CREATE TABLE IF NOT EXISTS donations (

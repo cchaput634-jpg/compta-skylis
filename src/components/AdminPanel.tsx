@@ -65,10 +65,10 @@ export function AdminPanel({ onClose, currentUserId }: Props) {
 
         <header className="px-6 pt-6 pb-3">
           <h2 className="font-display text-2xl text-sky-gradient tracking-wider">
-            Administration du Trésor
+            Administration de Skylis
           </h2>
           <p className="text-sm text-ink-soft mt-1">
-            Gère les rôles et les accès des gardien·ne·s du Trésor.
+            Crée et personnalise librement chaque rôle et ses permissions.
           </p>
         </header>
 
@@ -285,27 +285,28 @@ function RoleEditor({
         initial={{ scale: 0.95, y: 20, opacity: 0 }}
         animate={{ scale: 1, y: 0, opacity: 1 }}
         onClick={(e) => e.stopPropagation()}
-        className="card relative w-full max-w-lg p-6"
+        className="card relative w-full max-w-lg max-h-[90vh] flex flex-col p-0"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50"
+          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50 z-10"
         >
           <X className="h-4 w-4" />
         </button>
-        <h3 className="font-display text-xl text-sky-gradient tracking-wider">
-          {role ? "Modifier le rôle" : "Nouveau rôle"}
-        </h3>
-        <hr className="section-divider" />
-        <div className="space-y-3">
+        <div className="px-6 pt-6 pb-3 border-b border-sky-200">
+          <h3 className="font-display text-xl text-sky-gradient tracking-wider">
+            {role ? "Modifier le rôle" : "Nouveau rôle"}
+          </h3>
+        </div>
+        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-4 fancy-scroll">
           <div>
             <label className="label">Nom du rôle</label>
             <input
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ex: Comptable, Observateur, Conseil…"
+              placeholder="Ex: Seraph, Lunio, Astra, Lunos…"
               autoFocus
             />
           </div>
@@ -313,11 +314,11 @@ function RoleEditor({
             <label className="label">Permissions</label>
             <div className="space-y-3">
               {PERMISSION_GROUPS.map((group) => (
-                <div key={group.title}>
+                <div key={group.title} className="p-3 rounded-xl bg-white/60 border border-sky-200/70">
                   <div className="text-xs font-display uppercase tracking-wider text-sky-800 mb-1.5">
                     {group.title}
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     {group.perms.map((p) => (
                       <label
                         key={p.key}
@@ -337,9 +338,9 @@ function RoleEditor({
               ))}
             </div>
             <p className="text-xs text-ink-soft mt-2 italic">
-              « Voir » autorise la lecture ; « Modifier » autorise lecture +
-              ajout/édition/suppression. Ne coche rien → aucun accès à la
-              section.
+              « Voir » autorise la lecture ; « Modifier / Gérer » autorise
+              lecture + ajout/édition/suppression. Ne coche rien → aucun accès à
+              la section.
             </p>
           </div>
           {error && (
@@ -347,19 +348,19 @@ function RoleEditor({
               {error}
             </div>
           )}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="btn-ghost">
-              Annuler
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="btn-primary"
-            >
-              {saving ? "…" : "Enregistrer"}
-            </button>
-          </div>
+        </div>
+        <div className="px-6 py-4 border-t border-sky-200 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Annuler
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="btn-primary"
+          >
+            {saving ? "…" : "Enregistrer"}
+          </button>
         </div>
       </motion.div>
     </motion.div>

@@ -1,8 +1,15 @@
-import { Coins, HandCoins, LayoutDashboard, LogOut, Settings, Sparkles, Users as UsersIcon } from "lucide-react";
+import {
+  Coins,
+  LayoutDashboard,
+  LogOut,
+  ScrollText,
+  Settings,
+  Users as UsersIcon,
+} from "lucide-react";
 import logoEgg from "/logo.png";
 import type { DiscordUser } from "@/types";
 
-export type View = "dashboard" | "citizens" | "donations" | "gains" | "expenses";
+export type View = "dashboard" | "citizens" | "missions" | "economy";
 
 interface Props {
   view: View;
@@ -10,9 +17,7 @@ interface Props {
   user: DiscordUser;
   canManage: boolean;
   canSeeCitizens: boolean;
-  canSeeDonations: boolean;
-  canSeeGains: boolean;
-  canSeeExpenses: boolean;
+  canSeeEconomy: boolean;
   onOpenAdmin: () => void;
   onLogout: () => void;
 }
@@ -23,9 +28,7 @@ export function Nav({
   user,
   canManage,
   canSeeCitizens,
-  canSeeDonations,
-  canSeeGains,
-  canSeeExpenses,
+  canSeeEconomy,
   onOpenAdmin,
   onLogout,
 }: Props) {
@@ -41,10 +44,10 @@ export function Nav({
           />
           <div>
             <div className="font-display text-xl text-sky-gradient tracking-wider leading-tight">
-              Trésor de Skylis
+              Skylis
             </div>
             <div className="text-xs text-ink-soft italic">
-              Compta de la Nation du vent
+              Portail des Skyborns
             </div>
           </div>
         </div>
@@ -55,38 +58,28 @@ export function Nav({
             active={view === "dashboard"}
             onClick={() => onView("dashboard")}
             icon={<LayoutDashboard className="h-4 w-4" />}
-            label="Aperçu"
+            label="Dashboard"
           />
           {canSeeCitizens && (
             <TabBtn
               active={view === "citizens"}
               onClick={() => onView("citizens")}
               icon={<UsersIcon className="h-4 w-4" />}
-              label="Citoyens"
+              label="Membres"
             />
           )}
-          {canSeeDonations && (
+          <TabBtn
+            active={view === "missions"}
+            onClick={() => onView("missions")}
+            icon={<ScrollText className="h-4 w-4" />}
+            label="Missions"
+          />
+          {canSeeEconomy && (
             <TabBtn
-              active={view === "donations"}
-              onClick={() => onView("donations")}
-              icon={<HandCoins className="h-4 w-4" />}
-              label="Dons"
-            />
-          )}
-          {canSeeGains && (
-            <TabBtn
-              active={view === "gains"}
-              onClick={() => onView("gains")}
-              icon={<Sparkles className="h-4 w-4" />}
-              label="Gains"
-            />
-          )}
-          {canSeeExpenses && (
-            <TabBtn
-              active={view === "expenses"}
-              onClick={() => onView("expenses")}
+              active={view === "economy"}
+              onClick={() => onView("economy")}
               icon={<Coins className="h-4 w-4" />}
-              label="Dépenses"
+              label="Économie"
             />
           )}
         </nav>

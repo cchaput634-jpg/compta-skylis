@@ -6,9 +6,8 @@ import type { MeResponse, PermissionKey } from "@/types";
 import { Nav, type View } from "@/components/Nav";
 import { Dashboard } from "@/components/Dashboard";
 import { CitizensPage } from "@/components/CitizensPage";
-import { DonationsPage } from "@/components/DonationsPage";
-import { GainsPage } from "@/components/GainsPage";
-import { ExpensesPage } from "@/components/ExpensesPage";
+import { MissionsPage } from "@/components/MissionsPage";
+import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
 
 export function App() {
@@ -34,10 +33,17 @@ export function App() {
 
   const can = (p: PermissionKey) =>
     me.isSuper || me.permissions.includes(p);
-  const canSeeCitizens = can("citizens.view") || can("citizens.edit");
+
+  const canViewPoints = can("points.view") || can("points.edit");
+  const canEditPoints = can("points.edit");
+  const canSeeCitizens = can("citizens.view") || can("citizens.edit") || canViewPoints;
+  const canManageMissions = can("missions.manage");
+  const canViewAllMissions = can("missions.view") || canManageMissions;
+  const canConfidentialMissions = can("missions.confidential");
   const canSeeDonations = can("donations.view") || can("donations.edit");
   const canSeeGains = can("gains.view") || can("gains.edit");
   const canSeeExpenses = can("expenses.view") || can("expenses.edit");
+  const canSeeEconomy = canSeeDonations || canSeeGains || canSeeExpenses;
 
   async function handleLogout() {
     await logoutDiscord();
@@ -47,9 +53,7 @@ export function App() {
 
   // Si la vue courante devient invisible après changement de rôle, bascule
   if (view === "citizens" && !canSeeCitizens) setView("dashboard");
-  if (view === "donations" && !canSeeDonations) setView("dashboard");
-  if (view === "gains" && !canSeeGains) setView("dashboard");
-  if (view === "expenses" && !canSeeExpenses) setView("dashboard");
+  if (view === "economy" && !canSeeEconomy) setView("dashboard");
 
   return (
     <div className="flex-1 flex flex-col pb-16">
@@ -59,26 +63,46 @@ export function App() {
         user={me.user}
         canManage={me.isSuper || can("manage_users")}
         canSeeCitizens={canSeeCitizens}
-        canSeeDonations={canSeeDonations}
-        canSeeGains={canSeeGains}
-        canSeeExpenses={canSeeExpenses}
+        canSeeEconomy={canSeeEconomy}
         onOpenAdmin={() => setAdminOpen(true)}
         onLogout={handleLogout}
       />
 
       <main className="flex-1">
-        {view === "dashboard" && <Dashboard />}
+        {view === "dashboard" && (
+          <Dashboard
+            onNavigate={setView}
+            canSeeCitizens={canSeeCitizens}
+            canSeeEconomy={canSeeEconomy}
+            canSeeDonations={canSeeDonations}
+            canViewPoints={canViewPoints}
+            canManageMissions={canViewAllMissions}
+          />
+        )}
         {view === "citizens" && canSeeCitizens && (
-          <CitizensPage canEdit={can("citizens.edit")} />
+          <CitizensPage
+            canEdit={can("citizens.edit")}
+            canViewPoints={canViewPoints}
+            canEditPoints={canEditPoints}
+          />
         )}
-        {view === "donations" && canSeeDonations && (
-          <DonationsPage canEdit={can("donations.edit")} />
+        {view === "missions" && (
+          <MissionsPage
+            canViewAll={canViewAllMissions}
+            canManage={canManageMissions}
+            canConfidential={canConfidentialMissions}
+            canViewPoints={canViewPoints}
+          />
         )}
-        {view === "gains" && canSeeGains && (
-          <GainsPage canEdit={can("gains.edit")} />
-        )}
-        {view === "expenses" && canSeeExpenses && (
-          <ExpensesPage canEdit={can("expenses.edit")} />
+        {view === "economy" && canSeeEconomy && (
+          <EconomyPage
+            canSeeDonations={canSeeDonations}
+            canEditDonations={can("donations.edit")}
+            canSeeGains={canSeeGains}
+            canEditGains={can("gains.edit")}
+            canSeeExpenses={canSeeExpenses}
+            canEditExpenses={can("expenses.edit")}
+          />
         )}
       </main>
 
@@ -113,7 +137,7 @@ function SplashLoading() {
           transition={{ repeat: Infinity, duration: 1.6, ease: "easeInOut" }}
         />
         <div className="mt-3 font-display text-sky-gradient tracking-wider">
-          Chargement du Trésor…
+          Chargement de Skylis…
         </div>
       </motion.div>
     </div>
@@ -135,14 +159,14 @@ function LoginGate() {
           className="h-28 w-auto mx-auto drop-shadow-[0_10px_18px_rgba(13,148,136,0.4)]"
         />
         <h1 className="mt-4 font-display text-3xl text-sky-gradient tracking-wider title-shimmer">
-          Trésor de Skylis
+          Skylis
         </h1>
         <p className="mt-1 text-ink-soft italic">
-          Compta de la Nation du vent
+          Portail des Skyborns
         </p>
         <hr className="section-divider" />
         <p className="text-sm text-ink-soft mb-4">
-          Connecte-toi avec ton compte Discord pour accéder au Trésor.
+          Connecte-toi avec ton compte Discord pour accéder au tableau de bord.
         </p>
         <button
           type="button"

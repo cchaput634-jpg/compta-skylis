@@ -1,3 +1,5 @@
+import type { RankId } from "@/lib/ranks";
+
 export interface DiscordUser {
   discord_id: string;
   username: string;
@@ -25,14 +27,70 @@ export interface AdminUser {
   roles: string[];
 }
 
+export type RankStatus = "eligible" | "demote" | "ok";
+
 export interface Citizen {
   id: string;
   name: string;
   title: string | null;
+  rank_id: RankId;
   discord_id: string | null;
   notes: string | null;
   created_at: number;
   updated_at: number;
+  /** Rôles admin Discord liés au Skyborn */
+  roles: string[];
+  missions_completed: number;
+  /** Null si l'utilisateur courant n'a pas points.view / points.edit */
+  points: number | null;
+  rank_status: RankStatus | null;
+}
+
+export interface PointHistoryEntry {
+  id: string;
+  citizen_id: string;
+  delta: number;
+  balance_after: number;
+  reason: string | null;
+  mission_id: string | null;
+  created_by: string;
+  created_by_name: string | null;
+  created_at: number;
+}
+
+export interface CitizenPointsResponse {
+  citizen_id: string;
+  rank_id: RankId;
+  points: number;
+  rank_status: RankStatus;
+  history: PointHistoryEntry[];
+}
+
+export type MissionStatus = "open" | "in_progress" | "completed" | "failed";
+
+export interface MissionAssignee {
+  id: string;
+  name: string;
+  rank_id: RankId;
+}
+
+export interface Mission {
+  id: string;
+  title: string;
+  description: string | null;
+  /** Null si l'utilisateur courant n'a pas points.view / points.edit */
+  points_reward: number | null;
+  money_reward: number;
+  min_rank: RankId;
+  is_custom: boolean;
+  is_confidential: boolean;
+  status: MissionStatus;
+  due_at: number | null;
+  created_by: string;
+  created_at: number;
+  completed_at: number | null;
+  points_credited: boolean;
+  assignees: MissionAssignee[];
 }
 
 export interface Donation {
@@ -87,6 +145,28 @@ export interface Summary {
   expenses: { n: number; total: number } | null;
   citizens: { n: number } | null;
   balance: number | null;
+  missions?: {
+    open: number;
+    in_progress: number;
+    completed: number;
+    my_active: number;
+  };
+  rankAlerts?: {
+    eligible: number;
+    demote: number;
+  } | null;
+  myProfile?: {
+    roles: string[];
+    citizen: {
+      id: string;
+      name: string;
+      title: string | null;
+      rank_id: RankId;
+      missions_completed: number;
+      points: number | null;
+      rank_status: RankStatus | null;
+    } | null;
+  };
 }
 
 /* Permissions utilisées par le front pour afficher/masquer. */
@@ -94,6 +174,11 @@ export type PermissionKey =
   | "manage_users"
   | "citizens.view"
   | "citizens.edit"
+  | "points.view"
+  | "points.edit"
+  | "missions.view"
+  | "missions.manage"
+  | "missions.confidential"
   | "donations.view"
   | "donations.edit"
   | "gains.view"

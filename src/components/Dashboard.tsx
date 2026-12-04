@@ -1,118 +1,315 @@
 import { useEffect, useState } from "react";
-import { Coins, Crown, HandCoins, Medal, Scale, Sparkles, Users as UsersIcon } from "lucide-react";
-import { fetchSummary, fetchTopDonors } from "@/lib/api";
-import type { Summary, TopDonor } from "@/types";
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowUpCircle,
+  Award,
+  Coins,
+  Crown,
+  HandCoins,
+  Medal,
+  Scale,
+  ScrollText,
+  Sparkles,
+  Users as UsersIcon,
+} from "lucide-react";
+import { fetchMissions, fetchSummary, fetchTopDonors } from "@/lib/api";
+import { getNextRank, getRank } from "@/lib/ranks";
+import type { Mission, Summary, TopDonor } from "@/types";
+import type { View } from "./Nav";
 import { Amount } from "./Amount";
 
-export function Dashboard() {
+interface Props {
+  onNavigate: (v: View) => void;
+  canSeeCitizens: boolean;
+  canSeeEconomy: boolean;
+  canSeeDonations: boolean;
+  canViewPoints: boolean;
+  canManageMissions: boolean;
+}
+
+const nf = new Intl.NumberFormat("fr-FR");
+
+export function Dashboard({
+  onNavigate,
+  canSeeCitizens,
+  canSeeEconomy,
+  canSeeDonations,
+  canViewPoints,
+  canManageMissions,
+}: Props) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [topDonors, setTopDonors] = useState<TopDonor[] | null>(null);
+  const [missions, setMissions] = useState<Mission[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [s, t] = await Promise.all([fetchSummary(), fetchTopDonors(10)]);
+      const [s, t, m] = await Promise.all([
+        fetchSummary(),
+        canSeeDonations ? fetchTopDonors(10) : Promise.resolve([]),
+        fetchMissions(),
+      ]);
       if (!cancelled) {
         setSummary(s);
         setTopDonors(t);
+        setMissions(m);
         setLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canSeeDonations]);
+
+  const myCitizen = summary?.myProfile?.citizen ?? null;
+  const myRoles = summary?.myProfile?.roles ?? [];
+  const myRank = myCitizen ? getRank(myCitizen.rank_id) : null;
+  const myNextRank = myCitizen ? getNextRank(myCitizen.rank_id) : null;
+
+  const activeMissions = missions.filter(
+    (m) => m.status === "open" || m.status === "in_progress",
+  );
 
   return (
-    <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
-      <h1 className="font-display text-3xl text-sky-gradient tracking-wider title-shimmer">
-        Aperçu du Trésor
-      </h1>
-      <p className="text-ink-soft italic mt-1">
-        État des finances de la Nation du vent.
-      </p>
-      <hr className="section-divider" />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <StatCard
-          icon={<Scale className="h-5 w-5" />}
-          label="Solde du Trésor"
-          value={
-            loading
-              ? "…"
-              : summary?.balance != null
-                ? <Amount n={summary.balance} size="md" />
-                : "—"
-          }
-          tone={
-            summary?.balance != null && summary.balance < 0 ? "red" : "gold"
-          }
-        />
-        <StatCard
-          icon={<HandCoins className="h-5 w-5" />}
-          label="Dons reçus"
-          value={
-            loading
-              ? "…"
-              : summary?.donations
-                ? <Amount n={summary.donations.total} size="md" />
-                : "—"
-          }
-          sub={
-            summary?.donations
-              ? `${summary.donations.n} enregistrement${summary.donations.n > 1 ? "s" : ""}`
-              : undefined
-          }
-          tone="sky"
-        />
-        <StatCard
-          icon={<Sparkles className="h-5 w-5" />}
-          label="Gains"
-          value={
-            loading
-              ? "…"
-              : summary?.gains
-                ? <Amount n={summary.gains.total} size="md" />
-                : "—"
-          }
-          sub={
-            summary?.gains
-              ? `${summary.gains.n} enregistrement${summary.gains.n > 1 ? "s" : ""}`
-              : undefined
-          }
-          tone="sky"
-        />
-        <StatCard
-          icon={<Coins className="h-5 w-5" />}
-          label="Dépenses"
-          value={
-            loading
-              ? "…"
-              : summary?.expenses
-                ? <Amount n={summary.expenses.total} size="md" />
-                : "—"
-          }
-          sub={
-            summary?.expenses
-              ? `${summary.expenses.n} enregistrement${summary.expenses.n > 1 ? "s" : ""}`
-              : undefined
-          }
-          tone="sky"
-        />
-        <StatCard
-          icon={<UsersIcon className="h-5 w-5" />}
-          label="Citoyens inscrits"
-          value={
-            loading ? "…" : summary?.citizens ? String(summary.citizens.n) : "—"
-          }
-          tone="sky"
-        />
+    <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6 space-y-6">
+      <div>
+        <h1 className="font-display text-3xl text-sky-gradient tracking-wider title-shimmer">
+          Skylis — Tableau de bord
+        </h1>
+        <p className="text-ink-soft italic mt-1">
+          Portail des Skyborns · Membres, Missions & Économie.
+        </p>
       </div>
 
-      <hr className="section-divider" />
+      {/* Profil personnel du Skyborn connecté */}
+      {!loading && (myCitizen || myRoles.length > 0) && (
+        <div className="card-gold p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Award className="h-5 w-5 text-gold-700" />
+              <span className="font-display text-xl text-sky-900">
+                {myCitizen ? myCitizen.name : "Profil Skyborn"}
+              </span>
+              {myRank && (
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border ${myRank.badgeClass}`}
+                >
+                  {myRank.name}
+                </span>
+              )}
+              {myRoles.map((r) => (
+                <span key={r} className="badge-gold badge text-xs">
+                  {r}
+                </span>
+              ))}
+            </div>
+            {myCitizen && (
+              <div className="text-sm text-ink-soft flex items-center gap-3 flex-wrap">
+                <span>
+                  {myCitizen.missions_completed} mission
+                  {myCitizen.missions_completed > 1 ? "s" : ""} terminée
+                  {myCitizen.missions_completed > 1 ? "s" : ""}
+                </span>
+                {myRank && myRank.unlocks !== "—" && (
+                  <span>· {myRank.unlocks}</span>
+                )}
+              </div>
+            )}
+          </div>
 
-      <TopDonorsCard donors={topDonors ?? []} loading={loading} />
+          {canViewPoints && myCitizen && myCitizen.points !== null && (
+            <div className="text-left sm:text-right shrink-0">
+              <div className="font-display text-2xl text-gold-gradient">
+                {nf.format(myCitizen.points)} pts
+              </div>
+              {myCitizen.rank_status === "eligible" && myNextRank && (
+                <div className="text-xs text-emerald-700 font-medium inline-flex items-center gap-1">
+                  <ArrowUpCircle className="h-3.5 w-3.5" />
+                  Éligible → {myNextRank.name}
+                </div>
+              )}
+              {myCitizen.rank_status === "demote" && (
+                <div className="text-xs text-red-700 font-medium inline-flex items-center gap-1">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  À rétrograder
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Cartes de synthèse Nation & Économie */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {canSeeCitizens && (
+          <StatCard
+            icon={<UsersIcon className="h-5 w-5" />}
+            label="Skyborns inscrits"
+            value={
+              loading ? "…" : summary?.citizens ? String(summary.citizens.n) : "—"
+            }
+            tone="sky"
+            onClick={() => onNavigate("citizens")}
+          />
+        )}
+
+        <StatCard
+          icon={<ScrollText className="h-5 w-5" />}
+          label={canManageMissions ? "Missions actives" : "Mes missions actives"}
+          value={
+            loading
+              ? "…"
+              : canManageMissions
+                ? String(
+                    (summary?.missions?.open ?? 0) +
+                      (summary?.missions?.in_progress ?? 0),
+                  )
+                : String(summary?.missions?.my_active ?? 0)
+          }
+          sub={
+            canManageMissions && summary?.missions
+              ? `${summary.missions.completed} terminée${summary.missions.completed > 1 ? "s" : ""}`
+              : undefined
+          }
+          tone="sky"
+          onClick={() => onNavigate("missions")}
+        />
+
+        {canViewPoints && summary?.rankAlerts && (
+          <StatCard
+            icon={<Award className="h-5 w-5" />}
+            label="Alertes de rang"
+            value={
+              loading
+                ? "…"
+                : `${summary.rankAlerts.eligible} éligible${summary.rankAlerts.eligible > 1 ? "s" : ""}`
+            }
+            sub={
+              summary.rankAlerts.demote > 0
+                ? `${summary.rankAlerts.demote} à rétrograder`
+                : "Aucune rétrogradation"
+            }
+            tone={summary.rankAlerts.demote > 0 ? "red" : "gold"}
+            onClick={() => onNavigate("citizens")}
+          />
+        )}
+
+        {canSeeEconomy && summary?.balance != null && (
+          <StatCard
+            icon={<Scale className="h-5 w-5" />}
+            label="Solde du Trésor"
+            value={loading ? "…" : <Amount n={summary.balance} size="md" />}
+            tone={summary.balance < 0 ? "red" : "gold"}
+            onClick={() => onNavigate("economy")}
+          />
+        )}
+      </div>
+
+      {/* Détail économie si autorisé */}
+      {canSeeEconomy && (summary?.donations || summary?.gains || summary?.expenses) && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {summary?.donations && (
+            <StatCard
+              icon={<HandCoins className="h-5 w-5" />}
+              label="Dons reçus"
+              value={loading ? "…" : <Amount n={summary.donations.total} size="md" />}
+              sub={`${summary.donations.n} enregistrement${summary.donations.n > 1 ? "s" : ""}`}
+              tone="sky"
+              onClick={() => onNavigate("economy")}
+            />
+          )}
+          {summary?.gains && (
+            <StatCard
+              icon={<Sparkles className="h-5 w-5" />}
+              label="Gains"
+              value={loading ? "…" : <Amount n={summary.gains.total} size="md" />}
+              sub={`${summary.gains.n} enregistrement${summary.gains.n > 1 ? "s" : ""}`}
+              tone="sky"
+              onClick={() => onNavigate("economy")}
+            />
+          )}
+          {summary?.expenses && (
+            <StatCard
+              icon={<Coins className="h-5 w-5" />}
+              label="Dépenses"
+              value={loading ? "…" : <Amount n={summary.expenses.total} size="md" />}
+              sub={`${summary.expenses.n} enregistrement${summary.expenses.n > 1 ? "s" : ""}`}
+              tone="sky"
+              onClick={() => onNavigate("economy")}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Aperçu des missions en cours */}
+      <div className="card p-6">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <div className="flex items-center gap-2">
+            <ScrollText className="h-5 w-5 text-sky-700" />
+            <h2 className="font-display text-xl text-sky-gradient tracking-wider">
+              {canManageMissions ? "Missions en cours & ouvertes" : "Mes missions actives"}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate("missions")}
+            className="btn-ghost text-xs"
+          >
+            <span>Voir tout</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <hr className="section-divider" />
+        {loading ? (
+          <div className="text-center text-ink-soft py-4">Chargement…</div>
+        ) : activeMissions.length === 0 ? (
+          <div className="text-center text-ink-soft italic py-4 text-sm">
+            Aucune mission active pour le moment.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {activeMissions.slice(0, 4).map((m) => (
+              <div
+                key={m.id}
+                onClick={() => onNavigate("missions")}
+                className="p-3.5 rounded-xl bg-white/75 border border-sky-200/80 hover:border-sky-400 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-sm font-semibold text-sky-900 truncate">
+                    {m.title}
+                  </span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 shrink-0">
+                    {m.status === "in_progress" ? "En cours" : "Ouverte"}
+                  </span>
+                </div>
+                {m.description && (
+                  <p className="text-xs text-ink-soft line-clamp-2 mt-1">
+                    {m.description}
+                  </p>
+                )}
+                <div className="mt-2 flex items-center justify-between text-[11px] text-ink-soft">
+                  <span>
+                    {m.assignees.length > 0
+                      ? m.assignees.map((a) => a.name).join(", ")
+                      : "Non assignée"}
+                  </span>
+                  {canViewPoints && m.points_reward !== null && m.points_reward > 0 && (
+                    <span className="font-display font-semibold text-sky-800">
+                      +{nf.format(m.points_reward)} pts
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {canSeeDonations && (
+        <TopDonorsCard donors={topDonors ?? []} loading={loading} />
+      )}
     </section>
   );
 }
@@ -419,12 +616,14 @@ function StatCard({
   value,
   sub,
   tone,
+  onClick,
 }: {
   icon: React.ReactNode;
   label: string;
   value: React.ReactNode;
   sub?: string;
   tone: "sky" | "gold" | "red";
+  onClick?: () => void;
 }) {
   const cls =
     tone === "gold"
@@ -445,7 +644,12 @@ function StatCard({
         ? "text-red-700 bg-red-100 border-red-200"
         : "text-sky-700 bg-sky-100 border-sky-200";
   return (
-    <div className={`${cls} p-4 flex items-start gap-3`}>
+    <div
+      onClick={onClick}
+      className={`${cls} p-4 flex items-start gap-3 ${
+        onClick ? "cursor-pointer hover:brightness-[0.99] transition-all" : ""
+      }`}
+    >
       <div
         className={`h-10 w-10 shrink-0 rounded-lg grid place-items-center border ${iconCls}`}
       >
