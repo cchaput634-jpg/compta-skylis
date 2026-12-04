@@ -31,6 +31,7 @@ export function App() {
   const [ranks, setRanks] = useState<RankInfo[]>([...DEFAULT_RANKS]);
   const [view, setView] = useState<View>("dashboard");
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminVersion, setAdminVersion] = useState(0);
   const [dark, setDark] = useState<boolean>(readInitialDark);
 
   useEffect(() => {
@@ -132,6 +133,7 @@ export function App() {
         {view === "citizens" && canSeeCitizens && (
           <CitizensPage
             ranks={ranks}
+            refreshKey={adminVersion}
             onRanksChanged={refreshRanks}
             canEdit={can("citizens.edit")}
             canViewPoints={canViewPoints}
@@ -181,6 +183,7 @@ export function App() {
             onClose={async () => {
               setAdminOpen(false);
               await refresh();
+              setAdminVersion((v) => v + 1);
             }}
             currentUserId={me.user.discord_id}
           />

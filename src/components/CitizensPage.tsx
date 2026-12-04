@@ -44,6 +44,7 @@ import type { Citizen, CitizenPointsResponse } from "@/types";
 
 interface Props {
   ranks: RankInfo[];
+  refreshKey?: number;
   onRanksChanged: () => Promise<void>;
   canEdit: boolean;
   canViewPoints: boolean;
@@ -55,6 +56,7 @@ const nf = new Intl.NumberFormat("fr-FR");
 
 export function CitizensPage({
   ranks,
+  refreshKey = 0,
   onRanksChanged,
   canEdit,
   canViewPoints,
@@ -81,7 +83,7 @@ export function CitizensPage({
   }
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refreshKey]);
 
   async function handleDelete(c: Citizen) {
     if (!confirm(`Retirer « ${c.name} » du registre des Skyborns ?`)) return;
@@ -358,12 +360,12 @@ export function CitizensPage({
                 filtered.map((c) => {
                   const rank = getRank(ranks, c.rank_id);
                   const nextRank = getNextRank(ranks, c.rank_id);
-                  const effectiveRoles =
-                    c.roles.length > 0
-                      ? c.roles
-                      : c.title
-                        ? [c.title]
-                        : [];
+                  const effectiveRoles = Array.from(
+                    new Set([
+                      ...c.roles,
+                      ...(c.title ? [c.title] : []),
+                    ]),
+                  );
 
                   return (
                     <tr key={c.id}>
@@ -1276,7 +1278,7 @@ function CitizenFormModal({
             </p>
           </div>
           <div>
-            <label className="label">Rôle affiché (si pas de compte Discord lié)</label>
+            <label className="label">Rôle / Titre affiché</label>
             <select
               className="select"
               value={title}
