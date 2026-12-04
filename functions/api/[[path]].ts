@@ -190,6 +190,38 @@ function normalizeRankId(ranks: RankRow[], v: unknown): string {
   return ranks[0]?.id ?? "citoyen";
 }
 
+/** Met à jour les rôles non-Super-Admin d'un utilisateur Discord (source unique avec Admin). */
+async function syncNonSuperUserRoles(
+  env: Env,
+  userId: string,
+  rawRoleIds: unknown[],
+): Promise<void> {
+  const validRoles = await env.DB.prepare(
+    "SELECT id FROM roles WHERE is_super = 0",
+  ).all<{ id: string }>();
+  const allowedIds = new Set((validRoles.results ?? []).map((r) => r.id));
+
+  // Supprime uniquement les rôles non-super de cet utilisateur (préserve Super Admin)
+  await env.DB.prepare(
+    `DELETE FROM user_roles
+      WHERE user_id = ?
+        AND role_id IN (SELECT id FROM roles WHERE is_super = 0)`,
+  )
+    .bind(userId)
+    .run();
+
+  const now = Date.now();
+  for (const rid of rawRoleIds) {
+    if (typeof rid === "string" && allowedIds.has(rid)) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO user_roles (user_id, role_id, granted_at) VALUES (?, ?, ?)",
+      )
+        .bind(userId, rid, now)
+        .run();
+    }
+  }
+}
+
 async function handleRanks(
   request: Request,
   env: Env,
@@ -393,11 +425,11 @@ async function handleCitizens(
         updated_at: number;
       }>(),
       env.DB.prepare(
-        `SELECT ur.user_id, r.name
+        `SELECT ur.user_id, r.id AS role_id, r.name, r.is_super
            FROM user_roles ur
            JOIN roles r ON r.id = ur.role_id
           ORDER BY r.is_super DESC, r.name COLLATE NOCASE`,
-      ).all<{ user_id: string; name: string }>(),
+      ).all<{ user_id: string; role_id: string; name: string; is_super: number }>(),
       env.DB.prepare(
         `SELECT ma.citizen_id, COUNT(*) AS n
            FROM mission_assignments ma
@@ -408,8 +440,12 @@ async function handleCitizens(
     ]);
 
     const rolesByDiscord: Record<string, string[]> = {};
+    const roleIdsByDiscord: Record<string, string[]> = {};
     for (const r of roleRows.results ?? []) {
       (rolesByDiscord[r.user_id] ??= []).push(r.name);
+      if (r.is_super === 0) {
+        (roleIdsByDiscord[r.user_id] ??= []).push(r.role_id);
+      }
     }
 
     const missionsByCitizen: Record<string, number> = {};
@@ -431,6 +467,7 @@ async function handleCitizens(
           created_at: c.created_at,
           updated_at: c.updated_at,
           roles: c.discord_id ? (rolesByDiscord[c.discord_id] ?? []) : [],
+          role_ids: c.discord_id ? (roleIdsByDiscord[c.discord_id] ?? []) : [],
           missions_completed: missionsByCitizen[c.id] ?? 0,
           points: canViewPoints ? pts : null,
           rank_status: canViewPoints ? computeRankStatus(ranks, rankId, pts) : null,
@@ -450,6 +487,7 @@ async function handleCitizens(
     const id = crypto.randomUUID();
     const now = Date.now();
     const rankId = normalizeRankId(ranks, body.rank_id);
+    const discordId = str(body.discord_id);
     await env.DB.prepare(
       `INSERT INTO citizens (id, name, title, rank_id, points, discord_id, notes, created_at, updated_at)
        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
@@ -457,14 +495,23 @@ async function handleCitizens(
       .bind(
         id,
         name,
-        str(body.title),
+        discordId ? null : str(body.title),
         rankId,
-        str(body.discord_id),
+        discordId,
         str(body.notes),
         now,
         now,
       )
       .run();
+
+    // Synchronise les rôles admin (hors Super Admin) si un compte Discord est lié et que l'appelant a manage_users
+    if (
+      discordId &&
+      Array.isArray(body.role_ids) &&
+      (guard.isSuper || guard.permissions.has("manage_users"))
+    ) {
+      await syncNonSuperUserRoles(env, discordId, body.role_ids as unknown[]);
+    }
     return json({ id });
   }
 
@@ -621,6 +668,7 @@ async function handleCitizens(
         ? normalizeRankId(ranks, body.rank_id)
         : normalizeRankId(ranks, existing.rank_id);
 
+    const discordId = str(body.discord_id);
     await env.DB.prepare(
       `UPDATE citizens
           SET name       = COALESCE(?, name),
@@ -633,14 +681,22 @@ async function handleCitizens(
     )
       .bind(
         str(body.name) || null,
-        str(body.title),
+        discordId ? null : str(body.title),
         rankId,
-        str(body.discord_id),
+        discordId,
         str(body.notes),
         now,
         id,
       )
       .run();
+
+    if (
+      discordId &&
+      Array.isArray(body.role_ids) &&
+      (guard.isSuper || guard.permissions.has("manage_users"))
+    ) {
+      await syncNonSuperUserRoles(env, discordId, body.role_ids as unknown[]);
+    }
     return json({ ok: true });
   }
 

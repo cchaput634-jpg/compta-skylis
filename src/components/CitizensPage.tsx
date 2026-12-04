@@ -50,6 +50,7 @@ interface Props {
   canViewPoints: boolean;
   canEditPoints: boolean;
   canEditRanks: boolean;
+  canManageRoles: boolean;
 }
 
 const nf = new Intl.NumberFormat("fr-FR");
@@ -62,6 +63,7 @@ export function CitizensPage({
   canViewPoints,
   canEditPoints,
   canEditRanks,
+  canManageRoles,
 }: Props) {
   const [citizens, setCitizens] = useState<Citizen[]>([]);
   const [loading, setLoading] = useState(true);
@@ -360,12 +362,12 @@ export function CitizensPage({
                 filtered.map((c) => {
                   const rank = getRank(ranks, c.rank_id);
                   const nextRank = getNextRank(ranks, c.rank_id);
-                  const effectiveRoles = Array.from(
-                    new Set([
-                      ...c.roles,
-                      ...(c.title ? [c.title] : []),
-                    ]),
-                  );
+                  // Si un compte Discord est lié, les rôles viennent directement de l'Admin (source unique)
+                  const effectiveRoles = c.discord_id
+                    ? c.roles
+                    : c.title
+                      ? [c.title]
+                      : [];
 
                   return (
                     <tr key={c.id}>
@@ -513,6 +515,7 @@ export function CitizensPage({
           <CitizenFormModal
             citizen={editing === "new" ? null : editing}
             ranks={ranks}
+            canManageRoles={canManageRoles}
             onClose={() => setEditing(null)}
             onSaved={async () => {
               setEditing(null);
@@ -1135,11 +1138,13 @@ function PointsHistoryModal({
 function CitizenFormModal({
   citizen,
   ranks,
+  canManageRoles,
   onClose,
   onSaved,
 }: {
   citizen: Citizen | null;
   ranks: RankInfo[];
+  canManageRoles: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -1149,6 +1154,9 @@ function CitizenFormModal({
   );
   const [title, setTitle] = useState(citizen?.title ?? "");
   const [discordId, setDiscordId] = useState(citizen?.discord_id ?? "");
+  const [selectedRoleIds, setSelectedRoleIds] = useState<Set<string>>(
+    new Set(citizen?.role_ids ?? []),
+  );
   const [notes, setNotes] = useState(citizen?.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1172,6 +1180,15 @@ function CitizenFormModal({
     };
   }, []);
 
+  function toggleRoleId(rid: string) {
+    setSelectedRoleIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rid)) next.delete(rid);
+      else next.add(rid);
+      return next;
+    });
+  }
+
   async function handleSave() {
     if (!name.trim()) {
       setError("Le nom est requis.");
@@ -1179,11 +1196,14 @@ function CitizenFormModal({
     }
     setSaving(true);
     setError(null);
+    const trimmedDiscord = discordId.trim() || undefined;
     const payload = {
       name: name.trim(),
       rank_id: rankId,
-      title: title.trim() || undefined,
-      discord_id: discordId.trim() || undefined,
+      title: trimmedDiscord ? undefined : title.trim() || undefined,
+      discord_id: trimmedDiscord,
+      role_ids:
+        trimmedDiscord && canManageRoles ? [...selectedRoleIds] : undefined,
       notes: notes.trim() || undefined,
     };
     if (citizen) {
@@ -1278,23 +1298,62 @@ function CitizenFormModal({
             </p>
           </div>
           <div>
-            <label className="label">Rôle / Titre affiché</label>
-            <select
-              className="select"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              disabled={optionsLoading}
-            >
-              <option value="">— Aucun —</option>
-              {title && !roles.some((r) => r.name === title) && (
-                <option value={title}>{title} (ancien)</option>
-              )}
-              {roles.map((r) => (
-                <option key={r.id} value={r.name}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+            <label className="label">Rôle(s) & permissions</label>
+            {discordId ? (
+              canManageRoles ? (
+                <div className="p-2.5 rounded-xl border border-sky-200 bg-white/70 space-y-1.5 max-h-40 overflow-auto fancy-scroll">
+                  {optionsLoading ? (
+                    <div className="text-xs text-ink-soft">Chargement…</div>
+                  ) : roles.length === 0 ? (
+                    <div className="text-xs italic text-ink-soft">
+                      Aucun rôle créé dans l'Admin.
+                    </div>
+                  ) : (
+                    roles.map((r) => (
+                      <label
+                        key={r.id}
+                        className="flex items-center gap-2 text-sm cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedRoleIds.has(r.id)}
+                          onChange={() => toggleRoleId(r.id)}
+                          className="accent-sky-600 h-4 w-4"
+                        />
+                        <span>{r.name}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-ink-soft italic">
+                  Les rôles de ce compte Discord se gèrent dans l'Admin.
+                </p>
+              )
+            ) : (
+              <>
+                <select
+                  className="select"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  disabled={optionsLoading}
+                >
+                  <option value="">— Aucun —</option>
+                  {title && !roles.some((r) => r.name === title) && (
+                    <option value={title}>{title} (ancien)</option>
+                  )}
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.name}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-ink-soft mt-1 italic">
+                  Aucun compte Discord lié : rôle indicatif en attendant sa
+                  connexion.
+                </p>
+              </>
+            )}
           </div>
           <div>
             <label className="label">Notes</label>

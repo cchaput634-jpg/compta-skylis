@@ -170,6 +170,7 @@ export async function createCitizen(data: {
   title?: string;
   rank_id?: RankId;
   discord_id?: string;
+  role_ids?: string[];
   notes?: string;
 }): Promise<{ id: string } | { error: string }> {
   const res = await apiJsonOrError<{ id: string }>("/api/citizens", {
@@ -187,6 +188,7 @@ export async function updateCitizen(
     title?: string;
     rank_id?: RankId;
     discord_id?: string;
+    role_ids?: string[];
     notes?: string;
   },
 ): Promise<void> {

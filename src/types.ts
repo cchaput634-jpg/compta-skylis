@@ -40,6 +40,7 @@ export interface Citizen {
   updated_at: number;
   /** Rôles admin Discord liés au Skyborn */
   roles: string[];
+  role_ids: string[];
   missions_completed: number;
   /** Null si l'utilisateur courant n'a pas points.view / points.edit */
   points: number | null;

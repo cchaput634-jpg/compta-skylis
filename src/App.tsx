@@ -139,6 +139,7 @@ export function App() {
             canViewPoints={canViewPoints}
             canEditPoints={canEditPoints}
             canEditRanks={canEditPoints || me.isSuper || can("manage_users")}
+            canManageRoles={me.isSuper || can("manage_users")}
           />
         )}
         {view === "missions" && (
