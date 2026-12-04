@@ -64,6 +64,29 @@ export async function getUserPermissions(
   return { permissions: set, isSuper };
 }
 
+/**
+ * Vérifie si un utilisateur Discord est validé pour accéder au portail :
+ * au moins un rôle attribué dans user_roles OU déjà lié à une fiche Skyborn.
+ */
+export async function hasPortalAccess(
+  env: PermsEnv,
+  userId: string,
+): Promise<boolean> {
+  const hasRole = await env.DB.prepare(
+    "SELECT 1 FROM user_roles WHERE user_id = ? LIMIT 1",
+  )
+    .bind(userId)
+    .first();
+  if (hasRole) return true;
+
+  const isLinkedCitizen = await env.DB.prepare(
+    "SELECT 1 FROM citizens WHERE discord_id = ? LIMIT 1",
+  )
+    .bind(userId)
+    .first();
+  return Boolean(isLinkedCitizen);
+}
+
 /** Promeut le premier utilisateur connecté en Super Admin si aucun n'existe. */
 export async function ensureBootstrapSuperAdmin(
   env: PermsEnv,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Sparkles, UserCheck, X } from "lucide-react";
+import { Clock, LogOut, RefreshCw, Sparkles, UserCheck, X } from "lucide-react";
 import {
   claimCitizen,
   fetchMe,
@@ -62,7 +62,7 @@ export function App() {
   const refresh = useCallback(async () => {
     const nextMe = await fetchMe();
     setMe(nextMe);
-    if (nextMe.user) {
+    if (nextMe.user && nextMe.hasAccess) {
       const [list, unlinked] = await Promise.all([
         fetchRanks(),
         fetchUnlinkedCitizens(),
@@ -88,6 +88,19 @@ export function App() {
 
   if (!me.user) {
     return <LoginGate />;
+  }
+
+  if (!me.hasAccess) {
+    return (
+      <PendingAccessGate
+        user={me.user}
+        onRefresh={refresh}
+        onLogout={async () => {
+          await logoutDiscord();
+          await refresh();
+        }}
+      />
+    );
   }
 
   const can = (p: PermissionKey) =>
@@ -291,6 +304,69 @@ function LoginGate() {
             Erreur de connexion : <code>{err}</code>
           </div>
         )}
+      </motion.div>
+    </div>
+  );
+}
+
+function PendingAccessGate({
+  user,
+  onRefresh,
+  onLogout,
+}: {
+  user: { discord_id: string; username: string; avatar: string | null };
+  onRefresh: () => Promise<void>;
+  onLogout: () => Promise<void>;
+}) {
+  const [checking, setChecking] = useState(false);
+
+  async function handleCheck() {
+    setChecking(true);
+    await onRefresh();
+    setChecking(false);
+  }
+
+  return (
+    <div className="flex-1 grid place-items-center px-4">
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="card max-w-md w-full p-8 text-center"
+      >
+        <div className="h-14 w-14 mx-auto rounded-full bg-amber-100 border border-amber-300 grid place-items-center text-amber-800">
+          <Clock className="h-7 w-7" />
+        </div>
+        <h1 className="mt-4 font-display text-2xl text-sky-gradient tracking-wider">
+          Accès en attente
+        </h1>
+        <p className="mt-2 text-sm text-ink-soft">
+          Connecté en tant que <strong className="text-ink">{user.username}</strong>.
+        </p>
+        <hr className="section-divider" />
+        <p className="text-sm text-ink-soft leading-relaxed mb-5">
+          Ton compte Discord doit être validé manuellement avant de pouvoir
+          accéder au Portail des Skyborns. Préviens un membre du Haut Conseil
+          pour qu'il t'attribue un rôle ou lie ta fiche.
+        </p>
+        <div className="flex flex-col sm:flex-row gap-2 justify-center">
+          <button
+            type="button"
+            onClick={handleCheck}
+            disabled={checking}
+            className="btn-primary justify-center"
+          >
+            <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
+            <span>{checking ? "Vérification…" : "Vérifier mon accès"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="btn-ghost justify-center"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Se déconnecter</span>
+          </button>
+        </div>
       </motion.div>
     </div>
   );

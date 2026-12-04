@@ -10,6 +10,7 @@ export interface MeResponse {
   user: DiscordUser | null;
   permissions: string[];
   isSuper: boolean;
+  hasAccess: boolean;
 }
 
 export interface Role {

@@ -4,7 +4,11 @@
  * Promeut automatiquement le premier user connecté en Super Admin.
  */
 
-import { ensureBootstrapSuperAdmin, getUserPermissions } from "../_perms";
+import {
+  ensureBootstrapSuperAdmin,
+  getUserPermissions,
+  hasPortalAccess,
+} from "../_perms";
 
 interface Env {
   DB: D1Database;
@@ -13,13 +17,21 @@ interface Env {
 export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
   const user = await getSessionUser(env, request);
   if (!user) {
-    return json({ user: null, permissions: [], isSuper: false });
+    return json({ user: null, permissions: [], isSuper: false, hasAccess: false });
   }
 
   await ensureBootstrapSuperAdmin(env, user.discord_id);
 
-  const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
-  return json({ user, permissions: [...permissions], isSuper });
+  const [{ permissions, isSuper }, hasAccess] = await Promise.all([
+    getUserPermissions(env, user.discord_id),
+    hasPortalAccess(env, user.discord_id),
+  ]);
+  return json({
+    user,
+    permissions: [...permissions],
+    isSuper,
+    hasAccess: isSuper || hasAccess,
+  });
 };
 
 export async function getSessionUser(

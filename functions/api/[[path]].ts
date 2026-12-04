@@ -15,7 +15,12 @@
  */
 
 import { getSessionUser } from "./auth/me";
-import { getUserPermissions, PERMISSIONS, requirePermission } from "./_perms";
+import {
+  getUserPermissions,
+  hasPortalAccess,
+  PERMISSIONS,
+  requirePermission,
+} from "./_perms";
 
 interface Env {
   DB: D1Database;
@@ -51,6 +56,14 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   // GET /api/permissions — liste des permissions disponibles (pour l'admin)
   if (section === "permissions" && !parts[2] && request.method === "GET") {
     return json({ permissions: PERMISSIONS });
+  }
+
+  // Garde globale : toute route /api/* exige une session Discord ET un compte validé
+  const sessionUser = await getSessionUser(env, request);
+  if (!sessionUser) return json({ error: "Non connecté" }, 401);
+  const accessOk = await hasPortalAccess(env, sessionUser.discord_id);
+  if (!accessOk) {
+    return json({ error: "Compte en attente de validation par le Haut Conseil." }, 403);
   }
 
   if (section === "ranks") return handleRanks(request, env, parts);

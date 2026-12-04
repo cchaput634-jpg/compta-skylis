@@ -61,7 +61,7 @@ async function apiJsonOrError<T>(
 
 export async function fetchMe(): Promise<MeResponse> {
   const data = await apiJson<MeResponse>("/api/auth/me");
-  return data ?? { user: null, permissions: [], isSuper: false };
+  return data ?? { user: null, permissions: [], isSuper: false, hasAccess: false };
 }
 
 export function loginWithDiscord() {
