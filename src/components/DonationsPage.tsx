@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   createDonation,
   deleteDonation,
@@ -22,6 +22,9 @@ export function DonationsPage({ canEdit }: Props) {
   const [citizens, setCitizens] = useState<Citizen[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Donation | "new" | null>(null);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
 
   async function refresh() {
     setLoading(true);
@@ -34,9 +37,30 @@ export function DonationsPage({ canEdit }: Props) {
     void refresh();
   }, []);
 
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return donations;
+    return donations.filter((d) => {
+      const h = `${d.citizen_name ?? ""} ${d.citizen_label ?? ""} ${d.description ?? ""}`.toLowerCase();
+      return h.includes(q);
+    });
+  }, [donations, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, pageSize]);
+
+  const paginated = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
+
   const total = useMemo(
-    () => donations.reduce((s, d) => s + d.amount, 0),
-    [donations],
+    () => filtered.reduce((s, d) => s + d.amount, 0),
+    [filtered],
   );
 
   async function handleDelete(d: Donation) {
@@ -75,6 +99,28 @@ export function DonationsPage({ canEdit }: Props) {
           )}
         </div>
       </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Rechercher un donateur, description…"
+          className="input max-w-[260px]"
+        />
+        <div className="flex items-center gap-2 text-xs text-ink-soft">
+          <span>Par page :</span>
+          <select
+            className="select py-1 text-xs w-auto"
+            value={pageSize}
+            onChange={(e) => setPageSize(Number(e.target.value))}
+          >
+            <option value={15}>15</option>
+            <option value={30}>30</option>
+            <option value={50}>50</option>
+          </select>
+        </div>
+      </div>
+
       <hr className="section-divider" />
 
       <div className="card overflow-hidden">
@@ -100,7 +146,7 @@ export function DonationsPage({ canEdit }: Props) {
                     Chargement…
                   </td>
                 </tr>
-              ) : donations.length === 0 ? (
+              ) : paginated.length === 0 ? (
                 <tr>
                   <td
                     colSpan={canEdit ? 6 : 5}
@@ -110,7 +156,7 @@ export function DonationsPage({ canEdit }: Props) {
                   </td>
                 </tr>
               ) : (
-                donations.map((d) => (
+                paginated.map((d) => (
                   <tr key={d.id}>
                     <td className="whitespace-nowrap text-sm">
                       {formatDate(d.occurred_at)}
@@ -174,6 +220,40 @@ export function DonationsPage({ canEdit }: Props) {
             </tbody>
           </table>
         </div>
+
+        {/* Barre de pagination */}
+        {!loading && filtered.length > pageSize && (
+          <div className="px-4 py-3 border-t border-sky-200/70 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-soft">
+            <span>
+              Affichage {(safePage - 1) * pageSize + 1}–
+              {Math.min(safePage * pageSize, filtered.length)} sur{" "}
+              {filtered.length} dons
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="btn-ghost py-1 px-2 text-xs disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Précédent</span>
+              </button>
+              <span className="px-2 font-display text-sky-900">
+                Page {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="btn-ghost py-1 px-2 text-xs disabled:opacity-40"
+              >
+                <span>Suivant</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <AnimatePresence>
