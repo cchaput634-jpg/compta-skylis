@@ -2,6 +2,7 @@ import {
   Coins,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Moon,
   ScrollText,
   Settings,
@@ -19,6 +20,7 @@ export type View =
   | "missions"
   | "reports"
   | "notes"
+  | "announcements"
   | "economy";
 
 interface Props {
@@ -28,6 +30,7 @@ interface Props {
   canManage: boolean;
   canSeeCitizens: boolean;
   canSeeReports: boolean;
+  canSeeAnnouncements: boolean;
   canSeeEconomy: boolean;
   dark: boolean;
   onToggleDark: () => void;
@@ -42,6 +45,7 @@ export function Nav({
   canManage,
   canSeeCitizens,
   canSeeReports,
+  canSeeAnnouncements,
   canSeeEconomy,
   dark,
   onToggleDark,
@@ -154,6 +158,14 @@ export function Nav({
             icon={<StickyNote className="h-4 w-4" />}
             label="Notes"
           />
+          {canSeeAnnouncements && (
+            <TabBtn
+              active={view === "announcements"}
+              onClick={() => onView("announcements")}
+              icon={<Megaphone className="h-4 w-4" />}
+              label="Annonces"
+            />
+          )}
           {canSeeEconomy && (
             <TabBtn
               active={view === "economy"}

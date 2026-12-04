@@ -25,6 +25,7 @@ export const PERMISSIONS = [
   "notes.nation.edit",
   "notes.council.view",
   "notes.council.edit",
+  "announcements.send",
   "donations.view",
   "donations.edit",
   "gains.view",

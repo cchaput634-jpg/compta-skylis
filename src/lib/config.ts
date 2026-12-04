@@ -26,6 +26,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "notes.nation.edit": "Créer / modifier les notes de la Nation",
   "notes.council.view": "Voir les notes du Haut Conseil",
   "notes.council.edit": "Créer / modifier les notes du Haut Conseil",
+  "announcements.send": "Publier des annonces Discord & gérer les presets",
   "donations.view": "Voir les dons",
   "donations.edit": "Enregistrer / modifier les dons",
   "gains.view": "Voir les gains",
@@ -71,6 +72,10 @@ export const PERMISSION_GROUPS: Array<{
       { key: "notes.council.view" },
       { key: "notes.council.edit" },
     ],
+  },
+  {
+    title: "Annonces Discord",
+    perms: [{ key: "announcements.send" }],
   },
   {
     title: "Économie — Dons",

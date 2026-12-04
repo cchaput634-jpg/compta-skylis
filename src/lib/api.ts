@@ -4,6 +4,8 @@
 
 import type {
   AdminUser,
+  AnnouncementColor,
+  AnnouncementPreset,
   AuditLog,
   Citizen,
   CitizenPointsResponse,
@@ -609,6 +611,7 @@ export async function fetchDiscordSettings(): Promise<DiscordWebhookSettings | n
 export async function saveDiscordSettings(payload: {
   missions_webhook_url?: string;
   missions_ping?: string;
+  announcements_webhook_url?: string;
 }): Promise<{ ok: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ ok: boolean }>("/api/admin/discord", {
     method: "PUT",
@@ -618,13 +621,76 @@ export async function saveDiscordSettings(payload: {
   return res.data ?? { error: res.error ?? "Erreur inconnue" };
 }
 
-export async function testDiscordWebhook(): Promise<
-  { ok: boolean } | { error: string }
-> {
+export async function testDiscordWebhook(
+  target: "missions" | "announcements" = "missions",
+): Promise<{ ok: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ ok: boolean }>("/api/admin/discord/test", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target }),
   });
   return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+/* ===== Annonces Discord & Presets ===== */
+
+export async function sendAnnouncement(payload: {
+  title: string;
+  content: string;
+  color: AnnouncementColor;
+  ping_skyborn?: boolean;
+}): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>("/api/announcements/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function fetchAnnouncementPresets(): Promise<AnnouncementPreset[]> {
+  return (await apiJson<AnnouncementPreset[]>("/api/announcements/presets")) ?? [];
+}
+
+export async function createAnnouncementPreset(data: {
+  name: string;
+  title: string;
+  content: string;
+  color: AnnouncementColor;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/announcements/presets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateAnnouncementPreset(
+  id: string,
+  patch: {
+    name?: string;
+    title?: string;
+    content?: string;
+    color?: AnnouncementColor;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/announcements/presets/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteAnnouncementPreset(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(
+    `/api/announcements/presets/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
 }
 
 /* ===== Admin : rôles ===== */

@@ -226,6 +226,18 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at INTEGER NOT NULL
 );
 
+/* ===== Presets d'annonces Discord ===== */
+CREATE TABLE IF NOT EXISTS announcement_presets (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  content     TEXT NOT NULL,
+  color       TEXT NOT NULL DEFAULT 'sky',
+  created_by  TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
 /* ===== Journaux d'activité (Logs) ===== */
 CREATE TABLE IF NOT EXISTS audit_logs (
   id         TEXT PRIMARY KEY,

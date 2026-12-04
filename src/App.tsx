@@ -19,6 +19,7 @@ import { CitizensPage } from "@/components/CitizensPage";
 import { MissionsPage } from "@/components/MissionsPage";
 import { ReportsPage } from "@/components/ReportsPage";
 import { NotesPage } from "@/components/NotesPage";
+import { AnnouncementsPage } from "@/components/AnnouncementsPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
 import { PendingAccessWidget } from "@/components/PendingAccessWidget";
@@ -123,6 +124,7 @@ export function App() {
   const canEditNationNotes = can("notes.nation.edit");
   const canEditCouncilNotes = can("notes.council.edit");
   const canViewCouncilNotes = can("notes.council.view") || canEditCouncilNotes;
+  const canSendAnnouncements = can("announcements.send");
   const canSeeDonations = can("donations.view") || can("donations.edit");
   const canSeeGains = can("gains.view") || can("gains.edit");
   const canSeeExpenses = can("expenses.view") || can("expenses.edit");
@@ -137,6 +139,7 @@ export function App() {
   // Si la vue courante devient invisible après changement de rôle, bascule
   if (view === "citizens" && !canSeeCitizens) setView("dashboard");
   if (view === "reports" && !canSeeReports) setView("dashboard");
+  if (view === "announcements" && !canSendAnnouncements) setView("dashboard");
   if (view === "economy" && !canSeeEconomy) setView("dashboard");
 
   return (
@@ -148,6 +151,7 @@ export function App() {
         canManage={me.isSuper || can("manage_users")}
         canSeeCitizens={canSeeCitizens}
         canSeeReports={canSeeReports}
+        canSeeAnnouncements={canSendAnnouncements}
         canSeeEconomy={canSeeEconomy}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
@@ -203,6 +207,9 @@ export function App() {
             canViewCouncil={canViewCouncilNotes}
             canEditCouncil={canEditCouncilNotes}
           />
+        )}
+        {view === "announcements" && canSendAnnouncements && (
+          <AnnouncementsPage />
         )}
         {view === "economy" && canSeeEconomy && (
           <EconomyPage

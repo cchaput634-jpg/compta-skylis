@@ -103,6 +103,21 @@ export interface DiscordWebhookSettings {
   missions_configured: boolean;
   missions_hint: string | null;
   missions_ping: string;
+  announcements_configured: boolean;
+  announcements_hint: string | null;
+}
+
+export type AnnouncementColor = "sky" | "gold" | "emerald" | "red" | "purple";
+
+export interface AnnouncementPreset {
+  id: string;
+  name: string;
+  title: string;
+  content: string;
+  color: AnnouncementColor;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
 }
 
 export type ReportCategory = "mission" | "incident" | "situation";
@@ -250,6 +265,7 @@ export type PermissionKey =
   | "notes.nation.edit"
   | "notes.council.view"
   | "notes.council.edit"
+  | "announcements.send"
   | "donations.view"
   | "donations.edit"
   | "gains.view"

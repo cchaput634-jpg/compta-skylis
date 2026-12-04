@@ -19,6 +19,10 @@ const CATEGORY_LABELS: Record<string, { label: string; cls: string }> = {
     label: "Notes",
     cls: "bg-purple-100 text-purple-800 border-purple-300",
   },
+  announcements: {
+    label: "Annonces",
+    cls: "bg-amber-100 text-amber-800 border-amber-300",
+  },
   economy: {
     label: "Économie",
     cls: "bg-emerald-100 text-emerald-800 border-emerald-300",

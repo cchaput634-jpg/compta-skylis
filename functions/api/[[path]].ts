@@ -72,6 +72,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "missions") return handleMissions(request, env, parts);
   if (section === "reports") return handleReports(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
+  if (section === "announcements") return handleAnnouncements(request, env, parts);
   if (section === "logs") return handleLogs(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
@@ -109,6 +110,200 @@ async function logAction(
   } catch {
     // ne bloque jamais une action métier si le log échoue
   }
+}
+
+const ANNOUNCEMENT_COLORS: Record<string, number> = {
+  sky: 0x2dd4bf,
+  gold: 0xf59e0b,
+  emerald: 0x10b981,
+  red: 0xef4444,
+  purple: 0xa855f7,
+};
+
+async function sendAnnouncementDiscordWebhook(
+  env: Env,
+  payload: {
+    title: string;
+    content: string;
+    color: string;
+    pingSkyborn: boolean;
+    authorName: string;
+  },
+  originUrl: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const webhookUrl = await getSetting(env, "discord_webhook_announcements");
+  if (!webhookUrl) {
+    return {
+      ok: false,
+      error:
+        "Le webhook du salon Annonces n'est pas encore configuré (Admin → Discord).",
+    };
+  }
+
+  const siteUrl = originUrl.replace(/\/$/, "");
+  const logoUrl = `${siteUrl}/logo.png`;
+  const embedColor = ANNOUNCEMENT_COLORS[payload.color] ?? ANNOUNCEMENT_COLORS.sky;
+
+  const embed = {
+    author: {
+      name: "✦ SKYLIS · ANNONCE OFFICIELLE",
+      url: siteUrl,
+      icon_url: logoUrl,
+    },
+    title: `📢 ${payload.title}`,
+    url: siteUrl,
+    description: payload.content.slice(0, 3900),
+    color: embedColor,
+    thumbnail: { url: logoUrl },
+    footer: {
+      text: `Publié par ${payload.authorName} · Portail des Skyborns`,
+      icon_url: logoUrl,
+    },
+    timestamp: new Date().toISOString(),
+  };
+
+  try {
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "Skylis · Annonces",
+        avatar_url: logoUrl,
+        content: payload.pingSkyborn ? DEFAULT_MISSIONS_PING : undefined,
+        allowed_mentions: { parse: ["roles", "everyone", "users"] },
+        embeds: [embed],
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `Discord a refusé l'envoi (HTTP ${res.status}). Vérifie l'URL du webhook.`,
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+async function handleAnnouncements(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  const guard = await requirePermission(env, request, "announcements.send");
+  if (guard instanceof Response) return guard;
+
+  // POST /api/announcements/send — envoie l'annonce sur Discord
+  if (parts[2] === "send" && !parts[3] && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const title = str(body.title);
+    const content = str(body.content);
+    if (!title) return json({ error: "Titre manquant" }, 400);
+    if (!content) return json({ error: "Contenu manquant" }, 400);
+
+    const colorRaw = str(body.color) ?? "sky";
+    const color = colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : "sky";
+    const pingSkyborn = body.ping_skyborn !== false;
+
+    const citizen = await env.DB.prepare(
+      "SELECT name FROM citizens WHERE discord_id = ? LIMIT 1",
+    )
+      .bind(guard.user.discord_id)
+      .first<{ name: string }>();
+    const authorName = citizen?.name ?? guard.user.username;
+
+    const result = await sendAnnouncementDiscordWebhook(
+      env,
+      { title, content, color, pingSkyborn, authorName },
+      new URL(request.url).origin,
+    );
+    if (!result.ok) {
+      return json({ error: result.error ?? "Échec de l'envoi Discord." }, 400);
+    }
+
+    await logAction(env, guard.user, "announcements", "Annonce Discord publiée", title);
+    return json({ ok: true });
+  }
+
+  // GET /api/announcements/presets — liste des presets
+  if (parts[2] === "presets" && !parts[3] && request.method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT id, name, title, content, color, created_by, created_at, updated_at
+         FROM announcement_presets
+        ORDER BY updated_at DESC, name COLLATE NOCASE`,
+    ).all();
+    return json(rows.results ?? []);
+  }
+
+  // POST /api/announcements/presets — créer un preset
+  if (parts[2] === "presets" && !parts[3] && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const name = str(body.name);
+    const title = str(body.title);
+    const content = str(body.content);
+    if (!name) return json({ error: "Nom du preset manquant" }, 400);
+    if (!title) return json({ error: "Titre manquant" }, 400);
+    if (!content) return json({ error: "Contenu manquant" }, 400);
+    const colorRaw = str(body.color) ?? "sky";
+    const color = colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : "sky";
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO announcement_presets
+         (id, name, title, content, color, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(id, name, title, content, color, guard.user.discord_id, now, now)
+      .run();
+    return json({ id });
+  }
+
+  // PATCH /api/announcements/presets/:id — modifier un preset
+  if (parts[2] === "presets" && parts[3] && request.method === "PATCH") {
+    const id = decodeURIComponent(parts[3]);
+    const existing = await env.DB.prepare(
+      "SELECT id, name, title, content, color FROM announcement_presets WHERE id = ?",
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        name: string;
+        title: string;
+        content: string;
+        color: string;
+      }>();
+    if (!existing) return json({ error: "Preset inconnu" }, 404);
+
+    const body = await readJsonBody(request);
+    const nextName = str(body.name) ?? existing.name;
+    const nextTitle = str(body.title) ?? existing.title;
+    const nextContent = str(body.content) ?? existing.content;
+    const colorRaw = str(body.color);
+    const nextColor =
+      colorRaw && colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : existing.color;
+
+    await env.DB.prepare(
+      `UPDATE announcement_presets
+          SET name = ?, title = ?, content = ?, color = ?, updated_at = ?
+        WHERE id = ?`,
+    )
+      .bind(nextName, nextTitle, nextContent, nextColor, Date.now(), id)
+      .run();
+    return json({ ok: true });
+  }
+
+  // DELETE /api/announcements/presets/:id — supprimer un preset
+  if (parts[2] === "presets" && parts[3] && request.method === "DELETE") {
+    const id = decodeURIComponent(parts[3]);
+    await env.DB.prepare("DELETE FROM announcement_presets WHERE id = ?")
+      .bind(id)
+      .run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
 }
 
 async function handleLogs(
@@ -2981,15 +3176,18 @@ async function handleAdmin(
   // --- Discord Webhooks ---
   if (parts[2] === "discord") {
     if (!parts[3] && request.method === "GET") {
-      const [storedUrl, ping] = await Promise.all([
+      const [storedUrl, ping, annUrl] = await Promise.all([
         getSetting(env, "discord_webhook_missions"),
         getSetting(env, "discord_webhook_missions_ping"),
+        getSetting(env, "discord_webhook_announcements"),
       ]);
       const url = storedUrl || DEFAULT_MISSIONS_WEBHOOK;
       return json({
         missions_configured: Boolean(url),
         missions_hint: url ? `…${url.slice(-10)}` : null,
         missions_ping: ping !== null ? ping : DEFAULT_MISSIONS_PING,
+        announcements_configured: Boolean(annUrl),
+        announcements_hint: annUrl ? `…${annUrl.slice(-10)}` : null,
       });
     }
 
@@ -3015,10 +3213,48 @@ async function handleAdmin(
       if (body.missions_ping !== undefined) {
         await setSetting(env, "discord_webhook_missions_ping", str(body.missions_ping));
       }
+      if (body.announcements_webhook_url !== undefined) {
+        const raw = str(body.announcements_webhook_url);
+        if (
+          raw &&
+          !raw.startsWith("https://discord.com/api/webhooks/") &&
+          !raw.startsWith("https://discordapp.com/api/webhooks/")
+        ) {
+          return json(
+            {
+              error:
+                "URL invalide — elle doit commencer par https://discord.com/api/webhooks/",
+            },
+            400,
+          );
+        }
+        await setSetting(env, "discord_webhook_announcements", raw);
+      }
       return json({ ok: true });
     }
 
     if (parts[3] === "test" && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const target = str(body.target) ?? "missions";
+      if (target === "announcements") {
+        const res = await sendAnnouncementDiscordWebhook(
+          env,
+          {
+            title: "Test du salon Annonces",
+            content:
+              "Le salon des annonces est bien relié au Portail des Skyborns ! Les prochaines annonces officielles seront publiées ici.",
+            color: "gold",
+            pingSkyborn: false,
+            authorName: guard.user.username,
+          },
+          new URL(request.url).origin,
+        );
+        if (!res.ok) {
+          return json({ error: res.error ?? "Échec de l'envoi." }, 400);
+        }
+        return json({ ok: true });
+      }
+
       const ok = await sendFreeMissionDiscordWebhook(
         env,
         {
@@ -3379,6 +3615,11 @@ async function ensureSchema(env: Env) {
        id TEXT PRIMARY KEY, category TEXT NOT NULL, action TEXT NOT NULL,
        details TEXT, actor_id TEXT NOT NULL, actor_name TEXT,
        created_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS announcement_presets (
+       id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
+       content TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'sky',
+       created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
   ];
   for (const s of stmts) await env.DB.prepare(s).run();
