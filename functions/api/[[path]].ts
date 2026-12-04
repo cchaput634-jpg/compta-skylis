@@ -391,6 +391,112 @@ async function handleCitizens(
   env: Env,
   parts: string[],
 ): Promise<Response> {
+  // GET /api/citizens/unlinked — pour le popup de bienvenue d'un nouveau connecté
+  if (parts[2] === "unlinked" && !parts[3] && request.method === "GET") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+
+    const linked = await env.DB.prepare(
+      "SELECT id, name FROM citizens WHERE discord_id = ? LIMIT 1",
+    )
+      .bind(user.discord_id)
+      .first<{ id: string; name: string }>();
+
+    if (linked) {
+      return json({ linked, available: [] });
+    }
+
+    const [ranks, avail] = await Promise.all([
+      loadRanks(env),
+      env.DB.prepare(
+        `SELECT id, name, rank_id, title
+           FROM citizens
+          WHERE discord_id IS NULL OR TRIM(discord_id) = ''
+          ORDER BY name COLLATE NOCASE`,
+      ).all<{ id: string; name: string; rank_id: string | null; title: string | null }>(),
+    ]);
+
+    return json({
+      linked: null,
+      available: (avail.results ?? []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        rank_id: normalizeRankId(ranks, c.rank_id),
+        title: c.title,
+      })),
+    });
+  }
+
+  // POST /api/citizens/claim — associer son compte Discord à une fiche Skyborn libre
+  if (parts[2] === "claim" && !parts[3] && request.method === "POST") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+
+    const alreadyLinked = await env.DB.prepare(
+      "SELECT id, name FROM citizens WHERE discord_id = ? LIMIT 1",
+    )
+      .bind(user.discord_id)
+      .first<{ id: string; name: string }>();
+    if (alreadyLinked) {
+      return json(
+        { error: `Ton compte est déjà lié à « ${alreadyLinked.name} ».` },
+        409,
+      );
+    }
+
+    const body = await readJsonBody(request);
+    const citizenId = str(body.citizen_id);
+    if (!citizenId) return json({ error: "Skyborn manquant" }, 400);
+
+    const target = await env.DB.prepare(
+      "SELECT id, name, title, discord_id FROM citizens WHERE id = ?",
+    )
+      .bind(citizenId)
+      .first<{
+        id: string;
+        name: string;
+        title: string | null;
+        discord_id: string | null;
+      }>();
+    if (!target) return json({ error: "Skyborn introuvable" }, 404);
+    if (target.discord_id && target.discord_id.trim()) {
+      return json(
+        { error: "Ce Skyborn est déjà associé à un autre compte Discord." },
+        409,
+      );
+    }
+
+    const now = Date.now();
+    await env.DB.prepare(
+      `UPDATE citizens
+          SET discord_id = ?,
+              title      = NULL,
+              updated_at = ?
+        WHERE id = ?
+          AND (discord_id IS NULL OR TRIM(discord_id) = '')`,
+    )
+      .bind(user.discord_id, now, target.id)
+      .run();
+
+    // Si la fiche avait un rôle indicatif correspondant à un rôle non-super, on l'attribue automatiquement
+    if (target.title && target.title.trim()) {
+      const matchedRole = await env.DB.prepare(
+        "SELECT id FROM roles WHERE is_super = 0 AND LOWER(name) = LOWER(?) LIMIT 1",
+      )
+        .bind(target.title.trim())
+        .first<{ id: string }>();
+      if (matchedRole) {
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO user_roles (user_id, role_id, granted_at) VALUES (?, ?, ?)",
+        )
+          .bind(user.discord_id, matchedRole.id, now)
+          .run();
+      }
+    }
+
+    return json({ ok: true, id: target.id, name: target.name });
+  }
+
   // GET /api/citizens — liste enrichie (rangs, rôles admin, missions complétées, points si autorisé)
   if (!parts[2] && request.method === "GET") {
     const guard = await requirePermissionAny(env, request, [

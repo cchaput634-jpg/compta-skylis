@@ -161,6 +161,34 @@ export async function deleteRank(
 
 /* ===== Citoyens ===== */
 
+export interface UnlinkedCitizenOption {
+  id: string;
+  name: string;
+  rank_id: RankId;
+  title: string | null;
+}
+
+export async function fetchUnlinkedCitizens(): Promise<{
+  linked: { id: string; name: string } | null;
+  available: UnlinkedCitizenOption[];
+} | null> {
+  return apiJson("/api/citizens/unlinked");
+}
+
+export async function claimCitizen(
+  citizenId: string,
+): Promise<{ ok: boolean; id: string; name: string } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean; id: string; name: string }>(
+    "/api/citizens/claim",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ citizen_id: citizenId }),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
 export async function fetchCitizens(): Promise<Citizen[]> {
   return (await apiJson<Citizen[]>("/api/citizens")) ?? [];
 }

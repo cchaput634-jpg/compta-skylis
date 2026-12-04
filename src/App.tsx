@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { fetchMe, fetchRanks, loginWithDiscord, logoutDiscord } from "@/lib/api";
-import { DEFAULT_RANKS, type RankInfo } from "@/lib/ranks";
+import { Sparkles, UserCheck, X } from "lucide-react";
+import {
+  claimCitizen,
+  fetchMe,
+  fetchRanks,
+  fetchUnlinkedCitizens,
+  loginWithDiscord,
+  logoutDiscord,
+  type UnlinkedCitizenOption,
+} from "@/lib/api";
+import { DEFAULT_RANKS, getRank, getRankBadgeClass, type RankInfo } from "@/lib/ranks";
 import logoEgg from "/logo.png";
 import type { MeResponse, PermissionKey } from "@/types";
 import { Nav, type View } from "@/components/Nav";
@@ -32,6 +41,8 @@ export function App() {
   const [view, setView] = useState<View>("dashboard");
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminVersion, setAdminVersion] = useState(0);
+  const [claimOptions, setClaimOptions] = useState<UnlinkedCitizenOption[] | null>(null);
+  const [claimDismissed, setClaimDismissed] = useState(false);
   const [dark, setDark] = useState<boolean>(readInitialDark);
 
   useEffect(() => {
@@ -52,8 +63,18 @@ export function App() {
     const nextMe = await fetchMe();
     setMe(nextMe);
     if (nextMe.user) {
-      const list = await fetchRanks();
+      const [list, unlinked] = await Promise.all([
+        fetchRanks(),
+        fetchUnlinkedCitizens(),
+      ]);
       if (list.length > 0) setRanks(list);
+      if (unlinked && !unlinked.linked && unlinked.available.length > 0) {
+        setClaimOptions(unlinked.available);
+      } else {
+        setClaimOptions(null);
+      }
+    } else {
+      setClaimOptions(null);
     }
   }, []);
 
@@ -121,6 +142,7 @@ export function App() {
       <main className="flex-1">
         {view === "dashboard" && (
           <Dashboard
+            key={`dash-${adminVersion}`}
             ranks={ranks}
             onNavigate={setView}
             canSeeCitizens={canSeeCitizens}
@@ -177,6 +199,22 @@ export function App() {
           />
         )}
       </main>
+
+      <AnimatePresence>
+        {claimOptions && claimOptions.length > 0 && !claimDismissed && (
+          <ClaimSkybornModal
+            username={me.user.username}
+            options={claimOptions}
+            ranks={ranks}
+            onClose={() => setClaimDismissed(true)}
+            onClaimed={async () => {
+              setClaimOptions(null);
+              await refresh();
+              setAdminVersion((v) => v + 1);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {adminOpen && (me.isSuper || can("manage_users")) && (
@@ -255,5 +293,158 @@ function LoginGate() {
         )}
       </motion.div>
     </div>
+  );
+}
+
+function ClaimSkybornModal({
+  username,
+  options,
+  ranks,
+  onClose,
+  onClaimed,
+}: {
+  username: string;
+  options: UnlinkedCitizenOption[];
+  ranks: RankInfo[];
+  onClose: () => void;
+  onClaimed: () => Promise<void>;
+}) {
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const filtered = search.trim()
+    ? options.filter((o) =>
+        o.name.toLowerCase().includes(search.trim().toLowerCase()),
+      )
+    : options;
+
+  async function handleConfirm() {
+    if (!selectedId) {
+      setError("Sélectionne ton nom dans la liste.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const res = await claimCitizen(selectedId);
+    if ("error" in res) {
+      setError(res.error);
+      setSaving(false);
+      return;
+    }
+    await onClaimed();
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-sky-900/50 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.95, y: 20, opacity: 0 }}
+        animate={{ scale: 1, y: 0, opacity: 1 }}
+        exit={{ scale: 0.95, y: 20, opacity: 0 }}
+        onClick={(e) => e.stopPropagation()}
+        className="card relative w-full max-w-lg max-h-[90vh] flex flex-col p-0"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fermer"
+          className="absolute top-3 right-3 grid h-8 w-8 place-items-center rounded-full text-sky-700/70 hover:bg-sky-50 z-10"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <header className="px-6 pt-6 pb-4 border-b border-sky-200">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-gold-700" />
+            <h2 className="font-display text-2xl text-sky-gradient tracking-wider">
+              Bienvenue sur Skylis, {username} !
+            </h2>
+          </div>
+          <p className="text-sm text-ink-soft mt-1">
+            Ton compte Discord n'est pas encore associé à une fiche Skyborn.
+            Choisis ton nom dans la liste ci-dessous pour relier ton profil :
+          </p>
+        </header>
+
+        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-3 fancy-scroll">
+          {options.length > 5 && (
+            <input
+              type="search"
+              className="input"
+              placeholder="Rechercher ton nom…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              autoFocus
+            />
+          )}
+
+          <div className="space-y-1.5 max-h-64 overflow-auto pr-1 fancy-scroll">
+            {filtered.length === 0 ? (
+              <div className="text-center text-sm italic text-ink-soft py-4">
+                Aucun nom ne correspond à ta recherche.
+              </div>
+            ) : (
+              filtered.map((o) => {
+                const rank = getRank(ranks, o.rank_id);
+                const selected = selectedId === o.id;
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => setSelectedId(o.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition-all ${
+                      selected
+                        ? "bg-sky-100 border-sky-500 ring-2 ring-sky-500/40 font-semibold"
+                        : "bg-white/70 border-sky-200/80 hover:border-sky-400"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm text-ink truncate">{o.name}</div>
+                      {o.title && (
+                        <div className="text-xs text-ink-soft">{o.title}</div>
+                      )}
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs border shrink-0 ${getRankBadgeClass(rank.color)}`}
+                    >
+                      {rank.name}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {error && (
+            <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
+              {error}
+            </div>
+          )}
+        </div>
+
+        <footer className="px-6 py-4 border-t border-sky-200 flex items-center justify-between gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost text-sm">
+            Je ne suis pas dans la liste
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={!selectedId || saving}
+            className="btn-primary text-sm"
+          >
+            <UserCheck className="h-4 w-4" />
+            <span>{saving ? "Association…" : "C'est moi !"}</span>
+          </button>
+        </footer>
+      </motion.div>
+    </motion.div>
   );
 }
