@@ -191,13 +191,41 @@ async function sendAnnouncementDiscordWebhook(
   }
 }
 
+function getAllowedAnnouncementChannels(
+  isSuper: boolean,
+  permissions: Set<string>,
+): Set<string> {
+  if (isSuper) return new Set(["citoyen", "nebuleuse", "rituel"]);
+  const allowed = new Set<string>();
+  if (permissions.has("announcements.citoyen") || permissions.has("announcements.send")) {
+    allowed.add("citoyen");
+  }
+  if (permissions.has("announcements.nebuleuse")) {
+    allowed.add("nebuleuse");
+  }
+  if (permissions.has("announcements.rituel")) {
+    allowed.add("rituel");
+  }
+  return allowed;
+}
+
 async function handleAnnouncements(
   request: Request,
   env: Env,
   parts: string[],
 ): Promise<Response> {
-  const guard = await requirePermission(env, request, "announcements.send");
+  const guard = await requirePermissionAny(env, request, [
+    "announcements.citoyen",
+    "announcements.nebuleuse",
+    "announcements.rituel",
+    "announcements.send",
+  ]);
   if (guard instanceof Response) return guard;
+
+  const allowedChannels = getAllowedAnnouncementChannels(
+    guard.isSuper,
+    guard.permissions,
+  );
 
   // POST /api/announcements/send — envoie l'annonce sur Discord
   if (parts[2] === "send" && !parts[3] && request.method === "POST") {
@@ -209,6 +237,13 @@ async function handleAnnouncements(
 
     const channelRaw = str(body.channel) ?? "citoyen";
     const channel = channelRaw in ANNOUNCEMENT_CHANNELS ? channelRaw : "citoyen";
+    if (!allowedChannels.has(channel)) {
+      return json(
+        { error: "Tu n'as pas la permission de publier dans ce canal." },
+        403,
+      );
+    }
+
     const colorRaw = str(body.color) ?? "sky";
     const color = colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : "sky";
     const pingRole = body.ping_skyborn !== false;
@@ -239,7 +274,7 @@ async function handleAnnouncements(
     return json({ ok: true });
   }
 
-  // GET /api/announcements/presets — liste des presets
+  // GET /api/announcements/presets — liste des presets (filtrés sur les canaux autorisés)
   if (parts[2] === "presets" && !parts[3] && request.method === "GET") {
     const rows = await env.DB.prepare(
       `SELECT id, name, channel, title, content, color, created_by, created_at, updated_at
@@ -247,13 +282,15 @@ async function handleAnnouncements(
         ORDER BY updated_at DESC, name COLLATE NOCASE`,
     ).all();
     return json(
-      (rows.results ?? []).map((r: Record<string, unknown>) => ({
-        ...r,
-        channel:
-          typeof r.channel === "string" && r.channel in ANNOUNCEMENT_CHANNELS
-            ? r.channel
-            : "citoyen",
-      })),
+      (rows.results ?? [])
+        .map((r: Record<string, unknown>) => ({
+          ...r,
+          channel:
+            typeof r.channel === "string" && r.channel in ANNOUNCEMENT_CHANNELS
+              ? r.channel
+              : "citoyen",
+        }))
+        .filter((r) => allowedChannels.has(r.channel)),
     );
   }
 
@@ -268,6 +305,9 @@ async function handleAnnouncements(
     if (!content) return json({ error: "Contenu manquant" }, 400);
     const channelRaw = str(body.channel) ?? "citoyen";
     const channel = channelRaw in ANNOUNCEMENT_CHANNELS ? channelRaw : "citoyen";
+    if (!allowedChannels.has(channel)) {
+      return json({ error: "Canal non autorisé pour ton rôle." }, 403);
+    }
     const colorRaw = str(body.color) ?? "sky";
     const color = colorRaw in ANNOUNCEMENT_COLORS ? colorRaw : "sky";
     const id = crypto.randomUUID();
@@ -300,13 +340,21 @@ async function handleAnnouncements(
       }>();
     if (!existing) return json({ error: "Preset inconnu" }, 404);
 
+    const existingChannel = existing.channel ?? "citoyen";
+    if (!allowedChannels.has(existingChannel)) {
+      return json({ error: "Canal non autorisé pour ton rôle." }, 403);
+    }
+
     const body = await readJsonBody(request);
     const nextName = str(body.name) ?? existing.name;
     const channelRaw = str(body.channel);
     const nextChannel =
       channelRaw && channelRaw in ANNOUNCEMENT_CHANNELS
         ? channelRaw
-        : (existing.channel ?? "citoyen");
+        : existingChannel;
+    if (!allowedChannels.has(nextChannel)) {
+      return json({ error: "Canal non autorisé pour ton rôle." }, 403);
+    }
     const nextTitle = str(body.title) ?? existing.title;
     const nextContent = str(body.content) ?? existing.content;
     const colorRaw = str(body.color);
@@ -326,6 +374,14 @@ async function handleAnnouncements(
   // DELETE /api/announcements/presets/:id — supprimer un preset
   if (parts[2] === "presets" && parts[3] && request.method === "DELETE") {
     const id = decodeURIComponent(parts[3]);
+    const existing = await env.DB.prepare(
+      "SELECT channel FROM announcement_presets WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ channel: string | null }>();
+    if (existing && !allowedChannels.has(existing.channel ?? "citoyen")) {
+      return json({ error: "Canal non autorisé pour ton rôle." }, 403);
+    }
     await env.DB.prepare("DELETE FROM announcement_presets WHERE id = ?")
       .bind(id)
       .run();

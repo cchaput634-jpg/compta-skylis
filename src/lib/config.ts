@@ -26,7 +26,9 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "notes.nation.edit": "Créer / modifier les notes de la Nation",
   "notes.council.view": "Voir les notes du Haut Conseil",
   "notes.council.edit": "Créer / modifier les notes du Haut Conseil",
-  "announcements.send": "Publier des annonces Discord & gérer les presets",
+  "announcements.citoyen": "Publier dans Annonce Citoyen (@Skyborn)",
+  "announcements.nebuleuse": "Publier dans Annonce Nébuleuse (@Nébuleuse)",
+  "announcements.rituel": "Publier dans Annonce Rituel (@Skyborn)",
   "donations.view": "Voir les dons",
   "donations.edit": "Enregistrer / modifier les dons",
   "gains.view": "Voir les gains",
@@ -75,7 +77,11 @@ export const PERMISSION_GROUPS: Array<{
   },
   {
     title: "Annonces Discord",
-    perms: [{ key: "announcements.send" }],
+    perms: [
+      { key: "announcements.citoyen" },
+      { key: "announcements.nebuleuse" },
+      { key: "announcements.rituel" },
+    ],
   },
   {
     title: "Économie — Dons",

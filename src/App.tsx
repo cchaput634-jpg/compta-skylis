@@ -12,7 +12,7 @@ import {
 } from "@/lib/api";
 import { DEFAULT_RANKS, getRank, getRankBadgeClass, type RankInfo } from "@/lib/ranks";
 import logoEgg from "/logo.png";
-import type { MeResponse, PermissionKey } from "@/types";
+import type { AnnouncementChannel, MeResponse, PermissionKey } from "@/types";
 import { Nav, type View } from "@/components/Nav";
 import { Dashboard } from "@/components/Dashboard";
 import { CitizensPage } from "@/components/CitizensPage";
@@ -124,7 +124,17 @@ export function App() {
   const canEditNationNotes = can("notes.nation.edit");
   const canEditCouncilNotes = can("notes.council.edit");
   const canViewCouncilNotes = can("notes.council.view") || canEditCouncilNotes;
-  const canSendAnnouncements = can("announcements.send");
+  const allowedAnnouncementChannels: AnnouncementChannel[] = [];
+  if (can("announcements.citoyen") || can("announcements.send")) {
+    allowedAnnouncementChannels.push("citoyen");
+  }
+  if (can("announcements.nebuleuse")) {
+    allowedAnnouncementChannels.push("nebuleuse");
+  }
+  if (can("announcements.rituel")) {
+    allowedAnnouncementChannels.push("rituel");
+  }
+  const canSendAnnouncements = allowedAnnouncementChannels.length > 0;
   const canSeeDonations = can("donations.view") || can("donations.edit");
   const canSeeGains = can("gains.view") || can("gains.edit");
   const canSeeExpenses = can("expenses.view") || can("expenses.edit");
@@ -209,7 +219,7 @@ export function App() {
           />
         )}
         {view === "announcements" && canSendAnnouncements && (
-          <AnnouncementsPage />
+          <AnnouncementsPage allowedChannels={allowedAnnouncementChannels} />
         )}
         {view === "economy" && canSeeEconomy && (
           <EconomyPage

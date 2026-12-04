@@ -96,20 +96,39 @@ const COLOR_OPTIONS: ReadonlyArray<{
   },
 ];
 
-export function AnnouncementsPage() {
+interface Props {
+  allowedChannels: AnnouncementChannel[];
+}
+
+export function AnnouncementsPage({ allowedChannels }: Props) {
+  const visibleChannels = CHANNEL_OPTIONS.filter((ch) =>
+    allowedChannels.includes(ch.id),
+  );
+  const firstChannel = visibleChannels[0]?.id ?? "citoyen";
+
   const [presets, setPresets] = useState<AnnouncementPreset[]>([]);
   const [loadingPresets, setLoadingPresets] = useState(true);
 
-  const [channel, setChannel] = useState<AnnouncementChannel>("citoyen");
+  const [channel, setChannel] = useState<AnnouncementChannel>(firstChannel);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState("");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [color, setColor] = useState<AnnouncementColor>("sky");
+  const [color, setColor] = useState<AnnouncementColor>(
+    visibleChannels[0]?.defaultColor ?? "sky",
+  );
   const [pingSkyborn, setPingSkyborn] = useState(true);
 
+  useEffect(() => {
+    if (!allowedChannels.includes(channel)) {
+      setChannel(firstChannel);
+    }
+  }, [allowedChannels, channel, firstChannel]);
+
   const activeChannel =
-    CHANNEL_OPTIONS.find((c) => c.id === channel) ?? CHANNEL_OPTIONS[0];
+    visibleChannels.find((c) => c.id === channel) ??
+    visibleChannels[0] ??
+    CHANNEL_OPTIONS[0];
 
   const [sending, setSending] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
@@ -234,9 +253,9 @@ export function AnnouncementsPage() {
         </div>
       </div>
 
-      {/* Sélecteur de canal Discord */}
+      {/* Sélecteur de canal Discord (filtré par permissions du rôle) */}
       <div className="mt-4 inline-flex items-center flex-wrap gap-1.5 p-1.5 rounded-xl bg-white/70 border border-sky-200/80 shadow-xs">
-        {CHANNEL_OPTIONS.map((ch) => {
+        {visibleChannels.map((ch) => {
           const isActive = channel === ch.id;
           const Icon =
             ch.id === "nebuleuse"
