@@ -28,6 +28,7 @@ import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
 import { PendingAccessWidget } from "@/components/PendingAccessWidget";
 import { LogsWidget } from "@/components/LogsWidget";
+import { ScrollControls } from "@/components/ScrollControls";
 import { ToastHost } from "@/components/InlineConfirmButton";
 
 const THEME_STORAGE_KEY = "skylis-theme";
@@ -89,6 +90,10 @@ export function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    document.getElementById("root")?.scrollTo({ top: 0 });
+  }, [view]);
 
   if (!me) {
     return <SplashLoading />;
@@ -252,6 +257,8 @@ export function App() {
       )}
 
       {(me.isSuper || can("logs.view")) && <LogsWidget />}
+
+      <ScrollControls />
 
       <AnimatePresence>
         {claimOptions && claimOptions.length > 0 && !claimDismissed && (
