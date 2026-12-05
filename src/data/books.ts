@@ -54,7 +54,6 @@ export const BOOKS: Book[] = [
     id: "livre-des-rituels",
     title: "Livre des Rituels de Skylis",
     spineTitle: "Rituels de Skylis",
-    author: "Alice Hecalys",
     source: "/bibliotheque/livre-des-rituels.html",
     summary: "Rituels de la nation du vent",
     spineColor: "#1c5c70",
