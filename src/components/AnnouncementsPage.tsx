@@ -130,6 +130,10 @@ export function AnnouncementsPage({ allowedChannels }: Props) {
     visibleChannels[0] ??
     CHANNEL_OPTIONS[0];
 
+  const channelPresets = presets.filter(
+    (p) => (p.channel ?? "citoyen") === channel,
+  );
+
   const [sending, setSending] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
   const [sentBanner, setSentBanner] = useState<string | null>(null);
@@ -269,7 +273,9 @@ export function AnnouncementsPage({ allowedChannels }: Props) {
               type="button"
               onClick={() => {
                 setChannel(ch.id);
-                if (!activePresetId) setColor(ch.defaultColor);
+                setActivePresetId(null);
+                setPresetName("");
+                setColor(ch.defaultColor);
                 setSentBanner(null);
               }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
@@ -448,25 +454,26 @@ export function AnnouncementsPage({ allowedChannels }: Props) {
           <div className="flex items-center gap-2">
             <Bookmark className="h-4 w-4 text-gold-700" />
             <h2 className="font-display text-lg text-gold-gradient tracking-wider">
-              Presets enregistrés ({presets.length})
+              Presets — {activeChannel.label} ({channelPresets.length})
             </h2>
           </div>
           <p className="text-xs text-ink-soft italic">
-            Clique sur un preset pour charger son texte dans l'éditeur.
+            Clique sur un preset de {activeChannel.label} pour le charger dans
+            l'éditeur.
           </p>
 
           {loadingPresets ? (
             <div className="text-center text-ink-soft py-6 text-sm">
               Chargement…
             </div>
-          ) : presets.length === 0 ? (
+          ) : channelPresets.length === 0 ? (
             <div className="text-center text-ink-soft italic py-8 text-sm">
               <Sparkles className="h-6 w-6 mx-auto mb-2 opacity-50" />
-              Aucun preset enregistré pour l'instant.
+              Aucun preset enregistré pour {activeChannel.label}.
             </div>
           ) : (
             <div className="space-y-2 max-h-[540px] overflow-auto pr-1 fancy-scroll">
-              {presets.map((p) => {
+              {channelPresets.map((p) => {
                 const isSelected = activePresetId === p.id;
                 const cMeta =
                   COLOR_OPTIONS.find((c) => c.value === p.color) ??
