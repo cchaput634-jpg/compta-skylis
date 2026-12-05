@@ -29,6 +29,11 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "announcements.citoyen": "Publier dans Annonce Citoyen (@Skyborn)",
   "announcements.nebuleuse": "Publier dans Annonce Nébuleuse (@Nébuleuse)",
   "announcements.rituel": "Publier dans Annonce Rituel (@Skyborn)",
+  "open_book:grimoire-runes": "Ouvrir « Grimoire des Runes » (si restreint)",
+  "open_book:oracle-ombrum": "Ouvrir « Oracle Ombrum » (si restreint)",
+  "open_book:runes-divination": "Ouvrir « Les Runes de Divination » (si restreint)",
+  "open_book:cristallomancie": "Ouvrir « Cristallomancie » (si restreint)",
+  "open_book:livre-des-rituels": "Ouvrir « Livre des Rituels de Skylis » (si restreint)",
   "donations.view": "Voir les dons",
   "donations.edit": "Enregistrer / modifier les dons",
   "gains.view": "Voir les gains",
@@ -81,6 +86,16 @@ export const PERMISSION_GROUPS: Array<{
       { key: "announcements.citoyen" },
       { key: "announcements.nebuleuse" },
       { key: "announcements.rituel" },
+    ],
+  },
+  {
+    title: "Bibliothèque (livres restreints)",
+    perms: [
+      { key: "open_book:grimoire-runes" },
+      { key: "open_book:oracle-ombrum" },
+      { key: "open_book:runes-divination" },
+      { key: "open_book:cristallomancie" },
+      { key: "open_book:livre-des-rituels" },
     ],
   },
   {

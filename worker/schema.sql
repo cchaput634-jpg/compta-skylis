@@ -252,3 +252,9 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+
+/* ===== Bibliothèque : livres restreints ===== */
+CREATE TABLE IF NOT EXISTS restricted_books (
+  book_id   TEXT PRIMARY KEY,
+  marked_at INTEGER NOT NULL
+);

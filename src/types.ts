@@ -163,6 +163,20 @@ export interface NoteItem {
   updated_at: number;
 }
 
+export interface Book {
+  id: string;
+  title: string;
+  spineTitle?: string;
+  author?: string;
+  source: string;
+  summary?: string;
+  spineColor: string;
+  spineColorDeep?: string;
+  accentColor?: string;
+  heightScale?: number;
+  thicknessScale?: number;
+}
+
 export interface AuditLog {
   id: string;
   category: string;
@@ -271,6 +285,11 @@ export type PermissionKey =
   | "announcements.citoyen"
   | "announcements.nebuleuse"
   | "announcements.rituel"
+  | "open_book:grimoire-runes"
+  | "open_book:oracle-ombrum"
+  | "open_book:runes-divination"
+  | "open_book:cristallomancie"
+  | "open_book:livre-des-rituels"
   | "donations.view"
   | "donations.edit"
   | "gains.view"

@@ -80,6 +80,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "reports") return handleReports(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
   if (section === "announcements") return handleAnnouncements(request, env, parts);
+  if (section === "books") return handleBooks(request, env, parts);
   if (section === "logs") return handleLogs(request, env, parts);
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
@@ -463,6 +464,63 @@ async function handleAnnouncements(
     await env.DB.prepare("DELETE FROM announcement_presets WHERE id = ?")
       .bind(id)
       .run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+async function handleBooks(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/books/locks — livres restreints + livres autorisés pour l'utilisateur courant
+  if (parts[2] === "locks" && !parts[3] && request.method === "GET") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+
+    const [{ permissions, isSuper }, rows] = await Promise.all([
+      getUserPermissions(env, user.discord_id),
+      env.DB.prepare("SELECT book_id FROM restricted_books").all<{
+        book_id: string;
+      }>(),
+    ]);
+
+    const restrictedBookIds = (rows.results ?? []).map((r) => r.book_id);
+    const allowedBookIds = isSuper
+      ? restrictedBookIds
+      : restrictedBookIds.filter((bid) => permissions.has(`open_book:${bid}`));
+
+    return json({ restrictedBookIds, allowedBookIds });
+  }
+
+  // PUT /api/books/:bookId/restricted — verrouiller / déverrouiller un livre (Admin)
+  if (parts[2] && parts[3] === "restricted" && request.method === "PUT") {
+    const guard = await requirePermission(env, request, "manage_users");
+    if (guard instanceof Response) return guard;
+    const bookId = decodeURIComponent(parts[2]);
+    const body = await readJsonBody(request);
+    const restricted = Boolean(body.restricted);
+
+    if (restricted) {
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO restricted_books (book_id, marked_at) VALUES (?, ?)",
+      )
+        .bind(bookId, Date.now())
+        .run();
+    } else {
+      await env.DB.prepare("DELETE FROM restricted_books WHERE book_id = ?")
+        .bind(bookId)
+        .run();
+    }
+    await logAction(
+      env,
+      guard.user,
+      "admin",
+      restricted ? "Livre verrouillé" : "Livre rendu public",
+      bookId,
+    );
     return json({ ok: true });
   }
 
@@ -3848,6 +3906,9 @@ async function ensureSchema(env: Env) {
        title TEXT NOT NULL, content TEXT NOT NULL,
        color TEXT NOT NULL DEFAULT 'sky',
        created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS restricted_books (
+       book_id TEXT PRIMARY KEY, marked_at INTEGER NOT NULL
      )`,
   ];
   for (const s of stmts) await env.DB.prepare(s).run();

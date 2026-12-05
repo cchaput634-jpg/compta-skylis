@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Coins,
   LayoutDashboard,
   LogOut,
@@ -20,6 +21,7 @@ export type View =
   | "missions"
   | "reports"
   | "notes"
+  | "library"
   | "announcements"
   | "economy";
 
@@ -157,6 +159,12 @@ export function Nav({
             onClick={() => onView("notes")}
             icon={<StickyNote className="h-4 w-4" />}
             label="Notes"
+          />
+          <TabBtn
+            active={view === "library"}
+            onClick={() => onView("library")}
+            icon={<BookOpen className="h-4 w-4" />}
+            label="Bibliothèque"
           />
           {canSeeAnnouncements && (
             <TabBtn

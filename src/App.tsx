@@ -22,6 +22,7 @@ import { CitizensPage } from "@/components/CitizensPage";
 import { MissionsPage } from "@/components/MissionsPage";
 import { ReportsPage } from "@/components/ReportsPage";
 import { NotesPage } from "@/components/NotesPage";
+import { LibraryPage } from "@/components/LibraryPage";
 import { AnnouncementsPage } from "@/components/AnnouncementsPage";
 import { EconomyPage } from "@/components/EconomyPage";
 import { AdminPanel } from "@/components/AdminPanel";
@@ -219,6 +220,13 @@ export function App() {
             canEditNation={canEditNationNotes}
             canViewCouncil={canViewCouncilNotes}
             canEditCouncil={canEditCouncilNotes}
+          />
+        )}
+        {view === "library" && (
+          <LibraryPage
+            isSuper={me.isSuper}
+            canManageLocks={me.isSuper || can("manage_users")}
+            refreshKey={adminVersion}
           />
         )}
         {view === "announcements" && canSendAnnouncements && (

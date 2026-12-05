@@ -597,6 +597,33 @@ export async function deleteExpense(id: string): Promise<void> {
   });
 }
 
+/* ===== Bibliothèque : verrous des livres ===== */
+
+export async function fetchLockedBooks(): Promise<{
+  restrictedBookIds: string[];
+  allowedBookIds: string[];
+}> {
+  return (
+    (await apiJson<{ restrictedBookIds: string[]; allowedBookIds: string[] }>(
+      "/api/books/locks",
+    )) ?? { restrictedBookIds: [], allowedBookIds: [] }
+  );
+}
+
+export async function setBookRestricted(
+  bookId: string,
+  restricted: boolean,
+): Promise<void> {
+  await apiJson<{ ok: boolean }>(
+    `/api/books/${encodeURIComponent(bookId)}/restricted`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ restricted }),
+    },
+  );
+}
+
 /* ===== Logs d'activité ===== */
 
 export async function fetchLogs(limit = 150): Promise<AuditLog[]> {
