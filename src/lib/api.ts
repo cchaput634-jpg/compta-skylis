@@ -736,12 +736,37 @@ export async function deleteRole(roleId: string): Promise<void> {
   );
 }
 
+export interface AccessRequestState {
+  requested_citizen_id: string | null;
+  requested_name: string | null;
+  available: Array<{ id: string; name: string }>;
+}
+
+export async function fetchAccessRequest(): Promise<AccessRequestState | null> {
+  return apiJson<AccessRequestState>("/api/access-request");
+}
+
+export async function submitAccessRequest(payload: {
+  citizen_id?: string;
+  custom_name?: string;
+}): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>("/api/access-request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
 export interface PendingUser {
   discord_id: string;
   username: string;
   avatar: string | null;
   created_at: number;
   last_seen: number;
+  requested_citizen_id: string | null;
+  requested_name: string | null;
+  requested_citizen_name: string | null;
 }
 
 export async function fetchPendingUsers(): Promise<PendingUser[]> {

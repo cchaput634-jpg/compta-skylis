@@ -3,11 +3,14 @@ import { AnimatePresence, motion } from "motion/react";
 import { Clock, LogOut, RefreshCw, Sparkles, UserCheck, X } from "lucide-react";
 import {
   claimCitizen,
+  fetchAccessRequest,
   fetchMe,
   fetchRanks,
   fetchUnlinkedCitizens,
   loginWithDiscord,
   logoutDiscord,
+  submitAccessRequest,
+  type AccessRequestState,
   type UnlinkedCitizenOption,
 } from "@/lib/api";
 import { DEFAULT_RANKS, getRank, getRankBadgeClass, type RankInfo } from "@/lib/ranks";
@@ -350,6 +353,62 @@ function PendingAccessGate({
   onLogout: () => Promise<void>;
 }) {
   const [checking, setChecking] = useState(false);
+  const [reqState, setReqState] = useState<AccessRequestState | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const s = await fetchAccessRequest();
+      if (!cancelled && s) {
+        setReqState(s);
+        if (s.requested_citizen_id) {
+          setSelectedId(s.requested_citizen_id);
+        } else if (s.requested_name) {
+          setSelectedId("__custom__");
+          setCustomName(s.requested_name);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSubmitIdentity(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSavedMsg(null);
+    if (!selectedId) {
+      setError("Choisis ton nom dans la liste (ou indique-le).");
+      return;
+    }
+    if (selectedId === "__custom__" && !customName.trim()) {
+      setError("Écris ton nom de Skyborn.");
+      return;
+    }
+    setSaving(true);
+    const res = await submitAccessRequest(
+      selectedId === "__custom__"
+        ? { custom_name: customName.trim() }
+        : { citizen_id: selectedId },
+    );
+    setSaving(false);
+    if ("error" in res) {
+      setError(res.error);
+      return;
+    }
+    const chosenLabel =
+      selectedId === "__custom__"
+        ? customName.trim()
+        : (reqState?.available.find((a) => a.id === selectedId)?.name ??
+          "ton profil");
+    setSavedMsg(`Demande enregistrée pour « ${chosenLabel} » !`);
+  }
 
   async function handleCheck() {
     setChecking(true);
@@ -358,7 +417,7 @@ function PendingAccessGate({
   }
 
   return (
-    <div className="flex-1 grid place-items-center px-4">
+    <div className="flex-1 grid place-items-center px-4 py-8">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -371,20 +430,81 @@ function PendingAccessGate({
           Accès en attente
         </h1>
         <p className="mt-2 text-sm text-ink-soft">
-          Connecté en tant que <strong className="text-ink">{user.username}</strong>.
+          Connecté en tant que{" "}
+          <strong className="text-ink">{user.username}</strong>.
         </p>
         <hr className="section-divider" />
-        <p className="text-sm text-ink-soft leading-relaxed mb-5">
-          Ton compte Discord doit être validé manuellement avant de pouvoir
-          accéder au Portail des Skyborns. Préviens un membre du Haut Conseil
-          pour qu'il t'attribue un rôle ou lie ta fiche.
+        <p className="text-sm text-ink-soft leading-relaxed mb-4">
+          Indique qui tu es pour que le Haut Conseil puisse valider ton accès et
+          relier ta fiche directement :
         </p>
-        <div className="flex flex-col sm:flex-row gap-2 justify-center">
+
+        <form onSubmit={handleSubmitIdentity} className="space-y-3 text-left mb-5">
+          <div>
+            <label className="label">Ton nom de Skyborn</label>
+            <select
+              className="select"
+              value={selectedId}
+              onChange={(e) => {
+                setSelectedId(e.target.value);
+                setSavedMsg(null);
+              }}
+            >
+              <option value="">— Sélectionner mon nom —</option>
+              {(reqState?.available ?? []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+              <option value="__custom__">Je ne suis pas encore dans la liste…</option>
+            </select>
+          </div>
+
+          {selectedId === "__custom__" && (
+            <div>
+              <label className="label">Nom RP de ton personnage</label>
+              <input
+                className="input"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                placeholder="Ex: Aria Ventclair"
+              />
+            </div>
+          )}
+
+          {error && (
+            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">
+              {error}
+            </div>
+          )}
+          {savedMsg && (
+            <div className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg p-2">
+              {savedMsg}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving || !selectedId}
+            className="btn-gold w-full justify-center text-sm"
+          >
+            <UserCheck className="h-4 w-4" />
+            <span>
+              {saving
+                ? "Enregistrement…"
+                : savedMsg || reqState?.requested_citizen_id || reqState?.requested_name
+                  ? "Mettre à jour ma demande"
+                  : "Envoyer ma demande"}
+            </span>
+          </button>
+        </form>
+
+        <div className="flex flex-col sm:flex-row gap-2 justify-center pt-2 border-t border-sky-200/70">
           <button
             type="button"
             onClick={handleCheck}
             disabled={checking}
-            className="btn-primary justify-center"
+            className="btn-primary justify-center text-sm"
           >
             <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} />
             <span>{checking ? "Vérification…" : "Vérifier mon accès"}</span>
@@ -392,7 +512,7 @@ function PendingAccessGate({
           <button
             type="button"
             onClick={onLogout}
-            className="btn-ghost justify-center"
+            className="btn-ghost justify-center text-sm"
           >
             <LogOut className="h-4 w-4" />
             <span>Se déconnecter</span>

@@ -4,11 +4,13 @@
 
 /* ===== Authentification Discord ===== */
 CREATE TABLE IF NOT EXISTS users (
-  discord_id TEXT PRIMARY KEY,
-  username   TEXT NOT NULL,
-  avatar     TEXT,
-  created_at INTEGER NOT NULL,
-  last_seen  INTEGER NOT NULL
+  discord_id           TEXT PRIMARY KEY,
+  username             TEXT NOT NULL,
+  avatar               TEXT,
+  requested_citizen_id TEXT,
+  requested_name       TEXT,
+  created_at           INTEGER NOT NULL,
+  last_seen            INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

@@ -35,9 +35,12 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
       fetchRoleOptions(),
       fetchCitizens(),
     ]);
+    const unlinked = c.filter(
+      (item) => !item.discord_id || !item.discord_id.trim(),
+    );
     setPending(p);
     setRoles(r);
-    setUnlinkedCitizens(c.filter((item) => !item.discord_id || !item.discord_id.trim()));
+    setUnlinkedCitizens(unlinked);
 
     const defaultRole =
       r.find((x) => x.name.toLowerCase() === "skyborn")?.id ?? r[0]?.id ?? "";
@@ -50,6 +53,21 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
         return next;
       });
     }
+
+    // Pré-remplit automatiquement le Skyborn que le joueur a déclaré dans sa demande
+    setSelectedCitizens((prev) => {
+      const next = { ...prev };
+      for (const u of p) {
+        if (
+          !next[u.discord_id] &&
+          u.requested_citizen_id &&
+          unlinked.some((cItem) => cItem.id === u.requested_citizen_id)
+        ) {
+          next[u.discord_id] = u.requested_citizen_id;
+        }
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -153,6 +171,12 @@ export function PendingAccessWidget({ refreshKey = 0, onApproved }: Props) {
                         <div className="text-[11px] text-ink-soft">
                           Inscrit le {formatDate(u.created_at)}
                         </div>
+                        {(u.requested_citizen_name || u.requested_name) && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-gold-100 text-gold-800 border border-gold-300 font-medium">
+                            Déclare être :{" "}
+                            {u.requested_citizen_name ?? u.requested_name}
+                          </div>
+                        )}
                       </div>
                     </div>
 

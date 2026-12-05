@@ -58,9 +58,16 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     return json({ permissions: PERMISSIONS });
   }
 
-  // Garde globale : toute route /api/* exige une session Discord ET un compte validé
+  // Garde globale : toute route /api/* exige une session Discord
   const sessionUser = await getSessionUser(env, request);
   if (!sessionUser) return json({ error: "Non connecté" }, 401);
+
+  // Route accessible AVANT validation : un nouvel arrivant indique quel Skyborn il est
+  if (section === "access-request") {
+    return handleAccessRequest(request, env, sessionUser);
+  }
+
+  // Toutes les autres routes exigent un compte validé
   const accessOk = await hasPortalAccess(env, sessionUser.discord_id);
   if (!accessOk) {
     return json({ error: "Compte en attente de validation par le Haut Conseil." }, 403);
@@ -81,6 +88,77 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "stats") return handleStats(request, env, parts);
   if (section === "options") return handleOptions(request, env, parts);
   if (section === "admin") return handleAdmin(request, env, parts);
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+async function handleAccessRequest(
+  request: Request,
+  env: Env,
+  user: { discord_id: string; username: string; avatar: string | null },
+): Promise<Response> {
+  if (request.method === "GET") {
+    const [uRow, avail] = await Promise.all([
+      env.DB.prepare(
+        "SELECT requested_citizen_id, requested_name FROM users WHERE discord_id = ?",
+      )
+        .bind(user.discord_id)
+        .first<{
+          requested_citizen_id: string | null;
+          requested_name: string | null;
+        }>(),
+      env.DB.prepare(
+        `SELECT id, name
+           FROM citizens
+          WHERE discord_id IS NULL OR TRIM(discord_id) = ''
+          ORDER BY name COLLATE NOCASE`,
+      ).all<{ id: string; name: string }>(),
+    ]);
+
+    return json({
+      requested_citizen_id: uRow?.requested_citizen_id ?? null,
+      requested_name: uRow?.requested_name ?? null,
+      available: avail.results ?? [],
+    });
+  }
+
+  if (request.method === "POST") {
+    const body = await readJsonBody(request);
+    const citizenId = str(body.citizen_id);
+    const customName = str(body.custom_name);
+
+    if (!citizenId && !customName) {
+      return json({ error: "Sélectionne ou indique ton nom de Skyborn." }, 400);
+    }
+
+    if (citizenId) {
+      const target = await env.DB.prepare(
+        "SELECT id, discord_id FROM citizens WHERE id = ?",
+      )
+        .bind(citizenId)
+        .first<{ id: string; discord_id: string | null }>();
+      if (!target) return json({ error: "Skyborn introuvable." }, 404);
+      if (target.discord_id && target.discord_id.trim()) {
+        return json(
+          { error: "Ce Skyborn est déjà associé à un autre compte Discord." },
+          409,
+        );
+      }
+      await env.DB.prepare(
+        "UPDATE users SET requested_citizen_id = ?, requested_name = NULL WHERE discord_id = ?",
+      )
+        .bind(citizenId, user.discord_id)
+        .run();
+      return json({ ok: true });
+    }
+
+    await env.DB.prepare(
+      "UPDATE users SET requested_citizen_id = NULL, requested_name = ? WHERE discord_id = ?",
+    )
+      .bind(customName, user.discord_id)
+      .run();
+    return json({ ok: true });
+  }
 
   return json({ error: "Route inconnue" }, 404);
 }
@@ -1277,10 +1355,13 @@ async function handlePendingUsers(
   // GET /api/pending-users — comptes Discord sans rôle et sans fiche Skyborn liée
   if (!parts[2] && request.method === "GET") {
     const rows = await env.DB.prepare(
-      `SELECT u.discord_id, u.username, u.avatar, u.created_at, u.last_seen
+      `SELECT u.discord_id, u.username, u.avatar, u.created_at, u.last_seen,
+              u.requested_citizen_id, u.requested_name,
+              c.name AS requested_citizen_name
          FROM users u
+         LEFT JOIN citizens c ON c.id = u.requested_citizen_id
         WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.discord_id)
-          AND NOT EXISTS (SELECT 1 FROM citizens c WHERE c.discord_id = u.discord_id)
+          AND NOT EXISTS (SELECT 1 FROM citizens ci WHERE ci.discord_id = u.discord_id)
         ORDER BY u.created_at DESC`,
     ).all<{
       discord_id: string;
@@ -1288,6 +1369,9 @@ async function handlePendingUsers(
       avatar: string | null;
       created_at: number;
       last_seen: number;
+      requested_citizen_id: string | null;
+      requested_name: string | null;
+      requested_citizen_name: string | null;
     }>();
     return json(rows.results ?? []);
   }
@@ -1327,6 +1411,12 @@ async function handlePendingUsers(
         .bind(targetId, now, citizenId)
         .run();
     }
+
+    await env.DB.prepare(
+      "UPDATE users SET requested_citizen_id = NULL, requested_name = NULL WHERE discord_id = ?",
+    )
+      .bind(targetId)
+      .run();
 
     await logAction(env, guard.user, "admin", "Accès validé", `Compte Discord ${targetId}`);
     return json({ ok: true });
@@ -3764,6 +3854,8 @@ async function ensureSchema(env: Env) {
 
   // Migrations douces sur les bases existantes
   const alters = [
+    "ALTER TABLE users ADD COLUMN requested_citizen_id TEXT",
+    "ALTER TABLE users ADD COLUMN requested_name TEXT",
     "ALTER TABLE citizens ADD COLUMN rank_id TEXT NOT NULL DEFAULT 'citoyen'",
     "ALTER TABLE citizens ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE citizens ADD COLUMN is_absent INTEGER NOT NULL DEFAULT 0",
