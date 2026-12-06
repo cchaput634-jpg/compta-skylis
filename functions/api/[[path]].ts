@@ -1644,6 +1644,7 @@ async function sendFreeMissionDiscordWebhook(
     description: string | null;
     min_rank_name: string;
     money_reward: number;
+    max_participants?: number | null;
     due_at: number | null;
   },
   originUrl: string,
@@ -1661,6 +1662,13 @@ async function sendFreeMissionDiscordWebhook(
   const fields: Array<{ name: string; value: string; inline?: boolean }> = [
     { name: "🏅 Rang minimum", value: `**${mission.min_rank_name}**`, inline: true },
   ];
+  if (mission.max_participants && mission.max_participants > 0) {
+    fields.push({
+      name: "👥 Places",
+      value: `**${mission.max_participants} participant${mission.max_participants > 1 ? "s" : ""} max**`,
+      inline: true,
+    });
+  }
   if (mission.money_reward > 0) {
     fields.push({
       name: "⚜️ Récompense",
@@ -1724,11 +1732,120 @@ async function sendFreeMissionDiscordWebhook(
   }
 }
 
+function parseMaxParticipants(val: unknown): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const n = num(val);
+  if (n === null || n <= 0) return null;
+  return Math.min(999, Math.floor(n));
+}
+
+async function replaceMissionSteps(
+  env: Env,
+  missionId: string,
+  rawSteps: unknown[],
+  now: number,
+): Promise<void> {
+  await env.DB.prepare(
+    `DELETE FROM mission_step_assignees
+      WHERE step_id IN (SELECT id FROM mission_steps WHERE mission_id = ?)`,
+  )
+    .bind(missionId)
+    .run();
+  await env.DB.prepare("DELETE FROM mission_steps WHERE mission_id = ?")
+    .bind(missionId)
+    .run();
+
+  let pos = 0;
+  for (const item of rawSteps) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const title = str(obj.title);
+    if (!title) continue;
+    const stepId = str(obj.id) || crypto.randomUUID();
+    const isDone = obj.is_done ? 1 : 0;
+    await env.DB.prepare(
+      `INSERT INTO mission_steps (id, mission_id, position, title, is_done, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(stepId, missionId, pos++, title, isDone, now)
+      .run();
+
+    const stepAssignees = Array.isArray(obj.assignee_ids)
+      ? (obj.assignee_ids as unknown[]).filter(
+          (x): x is string => typeof x === "string" && x.trim().length > 0,
+        )
+      : [];
+    for (const cid of stepAssignees) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO mission_step_assignees (step_id, citizen_id) VALUES (?, ?)",
+      )
+        .bind(stepId, cid)
+        .run();
+    }
+  }
+}
+
 async function handleMissions(
   request: Request,
   env: Env,
   parts: string[],
 ): Promise<Response> {
+  // PATCH /api/missions/:id/steps/:stepId — cocher/éditer rapidement une étape (gestionnaires uniquement)
+  if (parts[2] && parts[3] === "steps" && parts[4] && request.method === "PATCH") {
+    const guard = await requirePermission(env, request, "missions.manage");
+    if (guard instanceof Response) return guard;
+    const missionId = decodeURIComponent(parts[2]);
+    const stepId = decodeURIComponent(parts[4]);
+
+    const mission = await env.DB.prepare(
+      "SELECT id, title, is_confidential FROM missions WHERE id = ?",
+    )
+      .bind(missionId)
+      .first<{ id: string; title: string; is_confidential: number }>();
+    if (!mission) return json({ error: "Mission inconnue" }, 404);
+    const canConfidential =
+      guard.isSuper || guard.permissions.has("missions.confidential");
+    if (mission.is_confidential === 1 && !canConfidential) {
+      return json({ error: "Accès refusé aux missions confidentielles." }, 403);
+    }
+
+    const step = await env.DB.prepare(
+      "SELECT id, title, is_done FROM mission_steps WHERE id = ? AND mission_id = ?",
+    )
+      .bind(stepId, missionId)
+      .first<{ id: string; title: string; is_done: number }>();
+    if (!step) return json({ error: "Étape introuvable" }, 404);
+
+    const body = await readJsonBody(request);
+    const nextTitle = body.title !== undefined ? str(body.title) ?? step.title : step.title;
+    const nextDone =
+      body.is_done !== undefined ? (body.is_done ? 1 : 0) : step.is_done;
+
+    await env.DB.prepare(
+      "UPDATE mission_steps SET title = ?, is_done = ? WHERE id = ?",
+    )
+      .bind(nextTitle, nextDone, stepId)
+      .run();
+
+    if (Array.isArray(body.assignee_ids)) {
+      await env.DB.prepare("DELETE FROM mission_step_assignees WHERE step_id = ?")
+        .bind(stepId)
+        .run();
+      const ids = (body.assignee_ids as unknown[]).filter(
+        (x): x is string => typeof x === "string" && x.trim().length > 0,
+      );
+      for (const cid of ids) {
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO mission_step_assignees (step_id, citizen_id) VALUES (?, ?)",
+        )
+          .bind(stepId, cid)
+          .run();
+      }
+    }
+
+    return json({ ok: true, is_done: nextDone === 1 });
+  }
+
   // POST /api/missions/:id/join — un Skyborn prend une mission libre
   if (parts[2] && parts[3] === "join" && request.method === "POST") {
     const user = await getSessionUser(env, request);
@@ -1743,7 +1860,7 @@ async function handleMissions(
         .bind(user.discord_id)
         .first<{ id: string; name: string; rank_id: string | null }>(),
       env.DB.prepare(
-        "SELECT id, is_free, is_confidential, status, min_rank FROM missions WHERE id = ?",
+        "SELECT id, is_free, is_confidential, status, min_rank, max_participants FROM missions WHERE id = ?",
       )
         .bind(id)
         .first<{
@@ -1752,6 +1869,7 @@ async function handleMissions(
           is_confidential: number;
           status: string;
           min_rank: string;
+          max_participants: number | null;
         }>(),
     ]);
 
@@ -1781,6 +1899,27 @@ async function handleMissions(
         { error: `Rang minimum requis pour cette mission : ${reqName}.` },
         403,
       );
+    }
+
+    if (mission.max_participants && mission.max_participants > 0) {
+      const already = await env.DB.prepare(
+        "SELECT 1 AS ok FROM mission_assignments WHERE mission_id = ? AND citizen_id = ?",
+      )
+        .bind(id, citizen.id)
+        .first<{ ok: number }>();
+      if (!already) {
+        const countRow = await env.DB.prepare(
+          "SELECT COUNT(*) AS cnt FROM mission_assignments WHERE mission_id = ?",
+        )
+          .bind(id)
+          .first<{ cnt: number }>();
+        if ((countRow?.cnt ?? 0) >= mission.max_participants) {
+          return json(
+            { error: "Cette mission est complète (nombre maximum de participants atteint)." },
+            400,
+          );
+        }
+      }
     }
 
     await env.DB.prepare(
@@ -1820,6 +1959,13 @@ async function handleMissions(
     )
       .bind(id, citizen.id)
       .run();
+    await env.DB.prepare(
+      `DELETE FROM mission_step_assignees
+        WHERE citizen_id = ?
+          AND step_id IN (SELECT id FROM mission_steps WHERE mission_id = ?)`,
+    )
+      .bind(citizen.id, id)
+      .run();
     return json({ ok: true });
   }
 
@@ -1845,12 +1991,12 @@ async function handleMissions(
       .all<{ id: string }>();
     const myCitizenIds = new Set((myCitizensRes.results ?? []).map((c) => c.id));
 
-    const [ranks, missionsRes, assignRes] = await Promise.all([
+    const [ranks, missionsRes, assignRes, stepsRes, stepAssignRes] = await Promise.all([
       loadRanks(env),
       env.DB.prepare(
         `SELECT id, title, description, points_reward, money_reward, min_rank,
-                is_custom, is_free, is_confidential, status, due_at, created_by,
-                created_at, completed_at, points_credited
+                max_participants, is_custom, is_free, is_confidential, status, due_at,
+                created_by, created_at, completed_at, points_credited
            FROM missions
           ORDER BY
             CASE status
@@ -1867,6 +2013,7 @@ async function handleMissions(
         points_reward: number;
         money_reward: number;
         min_rank: string;
+        max_participants: number | null;
         is_custom: number;
         is_free: number;
         is_confidential: number;
@@ -1888,6 +2035,28 @@ async function handleMissions(
         name: string;
         rank_id: string | null;
       }>(),
+      env.DB.prepare(
+        `SELECT id, mission_id, position, title, is_done
+           FROM mission_steps
+          ORDER BY position ASC, created_at ASC`,
+      ).all<{
+        id: string;
+        mission_id: string;
+        position: number;
+        title: string;
+        is_done: number;
+      }>(),
+      env.DB.prepare(
+        `SELECT msa.step_id, c.id AS citizen_id, c.name, c.rank_id
+           FROM mission_step_assignees msa
+           JOIN citizens c ON c.id = msa.citizen_id
+          ORDER BY c.name COLLATE NOCASE`,
+      ).all<{
+        step_id: string;
+        citizen_id: string;
+        name: string;
+        rank_id: string | null;
+      }>(),
     ]);
 
     const assigneesByMission: Record<
@@ -1899,6 +2068,38 @@ async function handleMissions(
         id: a.citizen_id,
         name: a.name,
         rank_id: normalizeRankId(ranks, a.rank_id),
+      });
+    }
+
+    const assigneesByStep: Record<
+      string,
+      Array<{ id: string; name: string; rank_id: string }>
+    > = {};
+    for (const sa of stepAssignRes.results ?? []) {
+      (assigneesByStep[sa.step_id] ??= []).push({
+        id: sa.citizen_id,
+        name: sa.name,
+        rank_id: normalizeRankId(ranks, sa.rank_id),
+      });
+    }
+
+    const stepsByMission: Record<
+      string,
+      Array<{
+        id: string;
+        position: number;
+        title: string;
+        is_done: boolean;
+        assignees: Array<{ id: string; name: string; rank_id: string }>;
+      }>
+    > = {};
+    for (const s of stepsRes.results ?? []) {
+      (stepsByMission[s.mission_id] ??= []).push({
+        id: s.id,
+        position: s.position,
+        title: s.title,
+        is_done: s.is_done === 1,
+        assignees: assigneesByStep[s.id] ?? [],
       });
     }
 
@@ -1931,6 +2132,7 @@ async function handleMissions(
         return {
           ...m,
           min_rank: normalizeRankId(ranks, m.min_rank),
+          max_participants: m.max_participants ?? null,
           is_custom: m.is_custom === 1,
           is_free: m.is_free === 1,
           is_confidential: m.is_confidential === 1,
@@ -1938,6 +2140,7 @@ async function handleMissions(
           points_reward: canViewPoints ? m.points_reward : null,
           is_joined: assignees.some((a) => myCitizenIds.has(a.id)),
           assignees,
+          steps: stepsByMission[m.id] ?? [],
         };
       }),
     );
@@ -1967,6 +2170,7 @@ async function handleMissions(
     const pointsReward = Math.max(0, num(body.points_reward) ?? 0);
     const moneyReward = Math.max(0, num(body.money_reward) ?? 0);
     const minRank = normalizeRankId(ranks, body.min_rank);
+    const maxParticipants = parseMaxParticipants(body.max_participants);
     const isCustom = body.is_custom ? 1 : 0;
     const isFree = body.is_free && isConfidential === 0 ? 1 : 0;
     const dueAt = num(body.due_at);
@@ -1975,9 +2179,9 @@ async function handleMissions(
 
     await env.DB.prepare(
       `INSERT INTO missions
-         (id, title, description, points_reward, money_reward, min_rank,
+         (id, title, description, points_reward, money_reward, min_rank, max_participants,
           is_custom, is_free, is_confidential, status, due_at, created_by, created_at, completed_at, points_credited)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
     )
       .bind(
         id,
@@ -1986,6 +2190,7 @@ async function handleMissions(
         pointsReward,
         moneyReward,
         minRank,
+        maxParticipants,
         isCustom,
         isFree,
         isConfidential,
@@ -2010,6 +2215,10 @@ async function handleMissions(
         .run();
     }
 
+    if (Array.isArray(body.steps)) {
+      await replaceMissionSteps(env, id, body.steps, now);
+    }
+
     if (status === "completed") {
       await creditMissionPoints(env, id, title, pointsReward, guard.user);
       await env.DB.prepare("UPDATE missions SET points_credited = 1 WHERE id = ?")
@@ -2032,6 +2241,7 @@ async function handleMissions(
           description: str(body.description),
           min_rank_name: minRankName,
           money_reward: moneyReward,
+          max_participants: maxParticipants,
           due_at: dueAt,
         },
         new URL(request.url).origin,
@@ -2055,7 +2265,7 @@ async function handleMissions(
     const id = decodeURIComponent(parts[2]);
 
     const existing = await env.DB.prepare(
-      `SELECT id, title, description, points_reward, money_reward, min_rank,
+      `SELECT id, title, description, points_reward, money_reward, min_rank, max_participants,
               is_custom, is_free, is_confidential, status, due_at, completed_at, points_credited
          FROM missions
         WHERE id = ?`,
@@ -2068,6 +2278,7 @@ async function handleMissions(
         points_reward: number;
         money_reward: number;
         min_rank: string;
+        max_participants: number | null;
         is_custom: number;
         is_free: number;
         is_confidential: number;
@@ -2112,6 +2323,10 @@ async function handleMissions(
       body.min_rank !== undefined
         ? normalizeRankId(ranks, body.min_rank)
         : existing.min_rank;
+    const nextMaxParticipants =
+      body.max_participants !== undefined
+        ? parseMaxParticipants(body.max_participants)
+        : existing.max_participants;
     const nextCustom =
       body.is_custom !== undefined ? (body.is_custom ? 1 : 0) : existing.is_custom;
     const nextFree =
@@ -2138,17 +2353,18 @@ async function handleMissions(
 
     await env.DB.prepare(
       `UPDATE missions
-          SET title           = ?,
-              description     = ?,
-              points_reward   = ?,
-              money_reward    = ?,
-              min_rank        = ?,
-              is_custom       = ?,
-              is_free         = ?,
-              is_confidential = ?,
-              status          = ?,
-              due_at          = ?,
-              completed_at    = ?
+          SET title            = ?,
+              description      = ?,
+              points_reward    = ?,
+              money_reward     = ?,
+              min_rank         = ?,
+              max_participants = ?,
+              is_custom        = ?,
+              is_free          = ?,
+              is_confidential  = ?,
+              status           = ?,
+              due_at           = ?,
+              completed_at     = ?
         WHERE id = ?`,
     )
       .bind(
@@ -2157,6 +2373,7 @@ async function handleMissions(
         nextPoints,
         nextMoney,
         nextMinRank,
+        nextMaxParticipants,
         nextCustom,
         nextFree,
         nextConfidential,
@@ -2181,6 +2398,29 @@ async function handleMissions(
           .bind(id, cid, now)
           .run();
       }
+      if (!Array.isArray(body.steps)) {
+        if (assigneeIds.length === 0) {
+          await env.DB.prepare(
+            `DELETE FROM mission_step_assignees
+              WHERE step_id IN (SELECT id FROM mission_steps WHERE mission_id = ?)`,
+          )
+            .bind(id)
+            .run();
+        } else {
+          const placeholders = assigneeIds.map(() => "?").join(", ");
+          await env.DB.prepare(
+            `DELETE FROM mission_step_assignees
+              WHERE step_id IN (SELECT id FROM mission_steps WHERE mission_id = ?)
+                AND citizen_id NOT IN (${placeholders})`,
+          )
+            .bind(id, ...assigneeIds)
+            .run();
+        }
+      }
+    }
+
+    if (Array.isArray(body.steps)) {
+      await replaceMissionSteps(env, id, body.steps, now);
     }
 
     // Crédit automatique des points à la première validation "completed"
@@ -2217,6 +2457,15 @@ async function handleMissions(
     if (existing.is_confidential === 1 && !canConfidential) {
       return json({ error: "Accès refusé aux missions confidentielles." }, 403);
     }
+    await env.DB.prepare(
+      `DELETE FROM mission_step_assignees
+        WHERE step_id IN (SELECT id FROM mission_steps WHERE mission_id = ?)`,
+    )
+      .bind(id)
+      .run();
+    await env.DB.prepare("DELETE FROM mission_steps WHERE mission_id = ?")
+      .bind(id)
+      .run();
     await env.DB.prepare("DELETE FROM mission_assignments WHERE mission_id = ?")
       .bind(id)
       .run();
@@ -3839,6 +4088,7 @@ async function ensureSchema(env: Env) {
        points_reward INTEGER NOT NULL DEFAULT 0,
        money_reward INTEGER NOT NULL DEFAULT 0,
        min_rank TEXT NOT NULL DEFAULT 'citoyen',
+       max_participants INTEGER,
        is_custom INTEGER NOT NULL DEFAULT 0,
        is_free INTEGER NOT NULL DEFAULT 0,
        is_confidential INTEGER NOT NULL DEFAULT 0,
@@ -3851,6 +4101,19 @@ async function ensureSchema(env: Env) {
        mission_id TEXT NOT NULL, citizen_id TEXT NOT NULL,
        assigned_at INTEGER NOT NULL,
        PRIMARY KEY (mission_id, citizen_id)
+     )`,
+    `CREATE TABLE IF NOT EXISTS mission_steps (
+       id TEXT PRIMARY KEY,
+       mission_id TEXT NOT NULL,
+       position INTEGER NOT NULL DEFAULT 0,
+       title TEXT NOT NULL,
+       is_done INTEGER NOT NULL DEFAULT 0,
+       created_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS mission_step_assignees (
+       step_id TEXT NOT NULL,
+       citizen_id TEXT NOT NULL,
+       PRIMARY KEY (step_id, citizen_id)
      )`,
     `CREATE TABLE IF NOT EXISTS reports (
        id TEXT PRIMARY KEY,
@@ -3924,6 +4187,7 @@ async function ensureSchema(env: Env) {
     "ALTER TABLE notes ADD COLUMN pos_x REAL",
     "ALTER TABLE notes ADD COLUMN pos_y REAL",
     "ALTER TABLE missions ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE missions ADD COLUMN max_participants INTEGER",
     "ALTER TABLE announcement_presets ADD COLUMN channel TEXT NOT NULL DEFAULT 'citoyen'",
   ];
   for (const a of alters) {

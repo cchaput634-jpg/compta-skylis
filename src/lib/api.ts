@@ -17,6 +17,7 @@ import type {
   MeResponse,
   Mission,
   MissionStatus,
+  MissionStepInput,
   NoteColor,
   NoteItem,
   NoteScope,
@@ -284,12 +285,14 @@ export async function createMission(data: {
   points_reward?: number;
   money_reward?: number;
   min_rank?: RankId;
+  max_participants?: number | null;
   is_custom?: boolean;
   is_free?: boolean;
   is_confidential?: boolean;
   status?: MissionStatus;
   due_at?: number | null;
   assignee_ids?: string[];
+  steps?: MissionStepInput[];
 }): Promise<{ id: string; discord_notified?: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ id: string; discord_notified?: boolean }>(
     "/api/missions",
@@ -310,16 +313,34 @@ export async function updateMission(
     points_reward?: number;
     money_reward?: number;
     min_rank?: RankId;
+    max_participants?: number | null;
     is_custom?: boolean;
     is_free?: boolean;
     is_confidential?: boolean;
     status?: MissionStatus;
     due_at?: number | null;
     assignee_ids?: string[];
+    steps?: MissionStepInput[];
   },
 ): Promise<{ ok: boolean; credited?: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ ok: boolean; credited?: boolean }>(
     `/api/missions/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateMissionStep(
+  missionId: string,
+  stepId: string,
+  patch: { title?: string; is_done?: boolean; assignee_ids?: string[] },
+): Promise<{ ok: boolean; is_done?: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean; is_done?: boolean }>(
+    `/api/missions/${encodeURIComponent(missionId)}/steps/${encodeURIComponent(stepId)}`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

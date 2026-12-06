@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  ArrowDown,
+  ArrowUp,
   Calendar,
+  Check,
   CheckCircle2,
   Coins,
   Compass,
+  ListChecks,
   Lock,
   Pencil,
   Play,
@@ -27,10 +31,11 @@ import {
   joinMission,
   leaveMission,
   updateMission,
+  updateMissionStep,
 } from "@/lib/api";
 import { dateInputValue, formatDate, parseDateInput } from "@/lib/format";
 import { getRank, getRankBadgeClass, type RankId, type RankInfo } from "@/lib/ranks";
-import type { Citizen, Mission, MissionStatus } from "@/types";
+import type { Citizen, Mission, MissionStatus, MissionStep } from "@/types";
 import { Amount } from "./Amount";
 import { InlineConfirmButton } from "./InlineConfirmButton";
 
@@ -145,6 +150,27 @@ export function MissionsPage({
     await refresh();
   }
 
+  async function handleToggleStep(m: Mission, step: MissionStep) {
+    const nextDone = !step.is_done;
+    setMissions((prev) =>
+      prev.map((item) =>
+        item.id !== m.id
+          ? item
+          : {
+              ...item,
+              steps: (item.steps ?? []).map((s) =>
+                s.id === step.id ? { ...s, is_done: nextDone } : s,
+              ),
+            },
+      ),
+    );
+    const res = await updateMissionStep(m.id, step.id, { is_done: nextDone });
+    if ("error" in res) {
+      showToast(`Erreur : ${res.error}`);
+      await refresh();
+    }
+  }
+
   async function handleRepublish(m: Mission) {
     setBusyMissionId(m.id);
     const res = await createMission({
@@ -153,9 +179,15 @@ export function MissionsPage({
       points_reward: m.points_reward ?? undefined,
       money_reward: m.money_reward,
       min_rank: m.min_rank,
+      max_participants: m.max_participants,
       is_custom: m.is_custom,
       is_free: true,
       status: "open",
+      steps: (m.steps ?? []).map((s) => ({
+        title: s.title,
+        is_done: false,
+        assignee_ids: [],
+      })),
     });
     setBusyMissionId(null);
     if ("error" in res) {
@@ -314,6 +346,12 @@ export function MissionsPage({
             const minRank = getRank(ranks, m.min_rank);
             const canEditThis =
               canManage && (!m.is_confidential || canConfidential);
+            const isFull =
+              m.max_participants != null &&
+              m.max_participants > 0 &&
+              m.assignees.length >= m.max_participants;
+            const steps = m.steps ?? [];
+            const doneSteps = steps.filter((s) => s.is_done).length;
 
             return (
               <article
@@ -423,8 +461,29 @@ export function MissionsPage({
                 </div>
 
                 {/* Participants */}
-                <div className="flex items-start gap-2 text-xs">
-                  <Users className="h-3.5 w-3.5 text-sky-700 mt-0.5 shrink-0" />
+                <div className="flex flex-col gap-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-sky-900 dark:text-sky-200">
+                      <Users className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
+                      Participants
+                    </span>
+                    {m.max_participants != null && m.max_participants > 0 ? (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          isFull
+                            ? "bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/40 dark:text-amber-200 dark:border-amber-500/40"
+                            : "bg-sky-100/80 text-sky-800 border-sky-300/70 dark:bg-sky-900/40 dark:text-sky-200 dark:border-sky-500/35"
+                        }`}
+                      >
+                        {isFull ? "Complet · " : ""}
+                        {m.assignees.length} / {m.max_participants}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-ink-soft">
+                        {m.assignees.length} inscrit{m.assignees.length > 1 ? "s" : ""}
+                      </span>
+                    )}
+                  </div>
                   {m.assignees.length === 0 ? (
                     <span className="italic text-ink-soft">
                       Aucun Skyborn assigné
@@ -434,7 +493,7 @@ export function MissionsPage({
                       {m.assignees.map((a) => (
                         <span
                           key={a.id}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/80 border border-sky-200 text-sky-900"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/80 dark:bg-sky-950/70 border border-sky-200 dark:border-sky-700/60 text-sky-900 dark:text-sky-100"
                         >
                           <span>{a.name}</span>
                           <span className="text-[10px] text-ink-soft">
@@ -446,12 +505,104 @@ export function MissionsPage({
                   )}
                 </div>
 
+                {/* Étapes de la mission */}
+                {steps.length > 0 && (
+                  <div className="pt-2 border-t border-sky-200/60 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-sky-900 dark:text-sky-200">
+                        <ListChecks className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
+                        Étapes de mission
+                      </span>
+                      <span className="text-[11px] font-medium text-ink-soft">
+                        {doneSteps} / {steps.length} terminée{doneSteps > 1 ? "s" : ""}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-sky-100 dark:bg-sky-950/80 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-300"
+                        style={{
+                          width: `${Math.round((doneSteps / steps.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <ul className="space-y-1.5">
+                      {steps.map((step, idx) => (
+                        <li
+                          key={step.id}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                            step.is_done
+                              ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-700/40"
+                              : "bg-white/60 dark:bg-sky-950/40 border-sky-200/70 dark:border-sky-800/60"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2">
+                            {canEditThis ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStep(m, step)}
+                                title={
+                                  step.is_done
+                                    ? "Marquer comme à faire"
+                                    : "Marquer cette étape comme terminée"
+                                }
+                                className={`mt-0.5 h-4 w-4 shrink-0 rounded border grid place-items-center transition-colors cursor-pointer ${
+                                  step.is_done
+                                    ? "bg-emerald-600 border-emerald-600 text-white"
+                                    : "border-sky-400 dark:border-sky-500 hover:bg-sky-100 dark:hover:bg-sky-900/60"
+                                }`}
+                              >
+                                {step.is_done && <Check className="h-3 w-3" />}
+                              </button>
+                            ) : (
+                              <span
+                                className={`mt-0.5 h-4 w-4 shrink-0 rounded border grid place-items-center ${
+                                  step.is_done
+                                    ? "bg-emerald-600 border-emerald-600 text-white"
+                                    : "border-sky-300 dark:border-sky-700"
+                                }`}
+                              >
+                                {step.is_done && <Check className="h-3 w-3" />}
+                              </span>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <span
+                                className={`leading-snug block ${
+                                  step.is_done
+                                    ? "line-through text-ink-soft"
+                                    : "text-ink font-medium"
+                                }`}
+                              >
+                                <span className="text-ink-soft font-normal mr-1">
+                                  {idx + 1}.
+                                </span>
+                                {step.title}
+                              </span>
+                              {step.assignees.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {step.assignees.map((sa) => (
+                                    <span
+                                      key={sa.id}
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] bg-sky-100/90 dark:bg-sky-900/60 text-sky-900 dark:text-sky-200 border border-sky-300/60 dark:border-sky-600/40"
+                                    >
+                                      {sa.name}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {/* Bouton Prendre / Quitter une mission libre pour les Skyborns */}
                 {m.is_free && (m.status === "open" || m.status === "in_progress") && (
                   <div className="pt-2 border-t border-sky-200/60 flex items-center justify-between gap-2 flex-wrap">
                     {m.is_joined ? (
                       <>
-                        <span className="text-xs font-medium text-emerald-700 inline-flex items-center gap-1">
+                        <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Tu participes à cette mission
                         </span>
@@ -464,6 +615,11 @@ export function MissionsPage({
                           <UserMinus className="h-3.5 w-3.5" /> Quitter
                         </button>
                       </>
+                    ) : isFull ? (
+                      <span className="text-xs font-medium text-amber-800 dark:text-amber-300 inline-flex items-center gap-1.5">
+                        <Users className="h-3.5 w-3.5" />
+                        Mission complète ({m.assignees.length}/{m.max_participants} places)
+                      </span>
                     ) : (
                       <button
                         type="button"
@@ -613,6 +769,9 @@ function MissionFormModal({
   const [minRank, setMinRank] = useState<RankId>(
     mission?.min_rank ?? ranks[0]?.id ?? "citoyen",
   );
+  const [maxParticipants, setMaxParticipants] = useState(
+    mission?.max_participants != null ? String(mission.max_participants) : "",
+  );
   const [status, setStatus] = useState<MissionStatus>(mission?.status ?? "open");
   const [dueDate, setDueDate] = useState(
     mission?.due_at ? dateInputValue(mission.due_at) : "",
@@ -625,17 +784,119 @@ function MissionFormModal({
   const [assigneeIds, setAssigneeIds] = useState<Set<string>>(
     new Set(mission?.assignees.map((a) => a.id) ?? []),
   );
+  const [stepsDraft, setStepsDraft] = useState<
+    Array<{
+      id?: string;
+      localKey: string;
+      title: string;
+      is_done: boolean;
+      assignee_ids: string[];
+    }>
+  >(() =>
+    (mission?.steps ?? []).map((s, idx) => ({
+      id: s.id,
+      localKey: s.id || `step-${idx}`,
+      title: s.title,
+      is_done: s.is_done,
+      assignee_ids: s.assignees.map((a) => a.id),
+    })),
+  );
+  const [newStepTitle, setNewStepTitle] = useState("");
   const [assigneeSearch, setAssigneeSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const parsedMaxParticipants = useMemo(() => {
+    const trimmed = maxParticipants.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.min(999, Math.floor(n));
+  }, [maxParticipants]);
+
+  const selectedCitizens = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string }>();
+    for (const c of citizens) {
+      if (assigneeIds.has(c.id)) byId.set(c.id, { id: c.id, name: c.name });
+    }
+    for (const a of mission?.assignees ?? []) {
+      if (assigneeIds.has(a.id) && !byId.has(a.id)) {
+        byId.set(a.id, { id: a.id, name: a.name });
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }, [citizens, mission, assigneeIds]);
+
   function toggleAssignee(id: string) {
     setAssigneeIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+        setStepsDraft((steps) =>
+          steps.map((s) => ({
+            ...s,
+            assignee_ids: s.assignee_ids.filter((cid) => cid !== id),
+          })),
+        );
+      } else {
+        next.add(id);
+      }
       return next;
     });
+  }
+
+  function addStep() {
+    const t = newStepTitle.trim();
+    if (!t) return;
+    setStepsDraft((prev) => [
+      ...prev,
+      {
+        localKey: `new-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: t,
+        is_done: false,
+        assignee_ids: [],
+      },
+    ]);
+    setNewStepTitle("");
+  }
+
+  function updateStepDraft(
+    localKey: string,
+    patch: Partial<{ title: string; is_done: boolean; assignee_ids: string[] }>,
+  ) {
+    setStepsDraft((prev) =>
+      prev.map((s) => (s.localKey === localKey ? { ...s, ...patch } : s)),
+    );
+  }
+
+  function toggleStepAssignee(localKey: string, citizenId: string) {
+    setStepsDraft((prev) =>
+      prev.map((s) => {
+        if (s.localKey !== localKey) return s;
+        const has = s.assignee_ids.includes(citizenId);
+        return {
+          ...s,
+          assignee_ids: has
+            ? s.assignee_ids.filter((id) => id !== citizenId)
+            : [...s.assignee_ids, citizenId],
+        };
+      }),
+    );
+  }
+
+  function moveStep(index: number, delta: -1 | 1) {
+    setStepsDraft((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  }
+
+  function removeStep(localKey: string) {
+    setStepsDraft((prev) => prev.filter((s) => s.localKey !== localKey));
   }
 
   const filteredCitizens = useMemo(() => {
@@ -651,18 +912,28 @@ function MissionFormModal({
     }
     setSaving(true);
     setError(null);
+    const cleanedSteps = stepsDraft
+      .map((s) => ({
+        id: s.id,
+        title: s.title.trim(),
+        is_done: s.is_done,
+        assignee_ids: s.assignee_ids.filter((cid) => assigneeIds.has(cid)),
+      }))
+      .filter((s) => s.title.length > 0);
     const payload = {
       title: title.trim(),
       description: description.trim() || undefined,
       points_reward: canViewPoints ? Math.max(0, Number(pointsReward) || 0) : undefined,
       money_reward: Math.max(0, Number(moneyReward) || 0),
       min_rank: minRank,
+      max_participants: parsedMaxParticipants,
       status,
       due_at: dueDate ? parseDateInput(dueDate) : null,
       is_custom: isCustom,
       is_free: isConfidential ? false : isFree,
       is_confidential: canConfidential ? isConfidential : undefined,
       assignee_ids: [...assigneeIds],
+      steps: cleanedSteps,
     };
 
     const res = mission
@@ -770,7 +1041,19 @@ function MissionFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="label">Participants max (optionnel)</label>
+              <input
+                type="number"
+                min={1}
+                max={999}
+                className="input"
+                placeholder="Illimité"
+                value={maxParticipants}
+                onChange={(e) => setMaxParticipants(e.target.value)}
+              />
+            </div>
             <div>
               <label className="label">Statut</label>
               <select
@@ -841,9 +1124,17 @@ function MissionFormModal({
 
           {/* Sélection des Skyborns assignés */}
           <div>
-            <label className="label">
-              Skyborns assignés ({assigneeIds.size})
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="label mb-0">
+                Skyborns assignés ({assigneeIds.size}
+                {parsedMaxParticipants ? ` / ${parsedMaxParticipants}` : ""})
+              </label>
+              {parsedMaxParticipants && assigneeIds.size > parsedMaxParticipants && (
+                <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                  Au-dessus du plafond ({parsedMaxParticipants} max en mission libre)
+                </span>
+              )}
+            </div>
             <input
               type="search"
               className="input mb-2"
@@ -883,6 +1174,143 @@ function MissionFormModal({
                 })
               )}
             </div>
+          </div>
+
+          {/* Étapes de la mission & affiliation des participants */}
+          <div className="pt-2 border-t border-sky-200/70">
+            <label className="label flex items-center gap-1.5">
+              <ListChecks className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
+              <span>Étapes de la mission ({stepsDraft.length})</span>
+            </label>
+
+            <div className="flex gap-2 mb-3">
+              <input
+                type="text"
+                className="input flex-1"
+                placeholder="Ex: Repérage des lieux, Récupérer la relique, Rédiger le rapport…"
+                value={newStepTitle}
+                onChange={(e) => setNewStepTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addStep();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={addStep}
+                disabled={!newStepTitle.trim()}
+                className="btn-ghost shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Ajouter</span>
+              </button>
+            </div>
+
+            {stepsDraft.length === 0 ? (
+              <p className="text-xs italic text-ink-soft">
+                Aucune étape définie (optionnel). Ajoute des étapes pour suivre l&apos;avancement et répartir les rôles entre participants.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {stepsDraft.map((step, idx) => (
+                  <div
+                    key={step.localKey}
+                    className="rounded-xl border border-sky-200 dark:border-sky-800/70 bg-white/70 dark:bg-sky-950/40 p-3 space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={step.is_done}
+                        onChange={(e) =>
+                          updateStepDraft(step.localKey, {
+                            is_done: e.target.checked,
+                          })
+                        }
+                        title="Étape terminée"
+                        className="accent-emerald-600 h-4 w-4 shrink-0 cursor-pointer"
+                      />
+                      <span className="text-xs font-semibold text-ink-soft shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        className="input py-1 text-sm flex-1"
+                        value={step.title}
+                        onChange={(e) =>
+                          updateStepDraft(step.localKey, {
+                            title: e.target.value,
+                          })
+                        }
+                      />
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveStep(idx, -1)}
+                          title="Monter"
+                          className="btn-ghost p-1 disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === stepsDraft.length - 1}
+                          onClick={() => moveStep(idx, 1)}
+                          title="Descendre"
+                          className="btn-ghost p-1 disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeStep(step.localKey)}
+                          title="Supprimer cette étape"
+                          className="btn-danger p-1"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pl-6">
+                      {selectedCitizens.length === 0 ? (
+                        <span className="text-[11px] italic text-ink-soft">
+                          Assignez d&apos;abord des Skyborns ci-dessus pour les affilier à cette étape.
+                        </span>
+                      ) : (
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <span className="text-[11px] text-ink-soft mr-0.5">
+                            Affiliés :
+                          </span>
+                          {selectedCitizens.map((c) => {
+                            const active = step.assignee_ids.includes(c.id);
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() =>
+                                  toggleStepAssignee(step.localKey, c.id)
+                                }
+                                className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                                  active
+                                    ? "bg-sky-600 text-white border-sky-600 font-medium"
+                                    : "bg-white/70 dark:bg-sky-950/60 text-ink-soft border-sky-300/70 dark:border-sky-700/60 hover:border-sky-500"
+                                }`}
+                              >
+                                {active ? "✓ " : "+ "}
+                                {c.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {error && (

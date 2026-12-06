@@ -78,6 +78,21 @@ export interface MissionAssignee {
   rank_id: RankId;
 }
 
+export interface MissionStep {
+  id: string;
+  position: number;
+  title: string;
+  is_done: boolean;
+  assignees: MissionAssignee[];
+}
+
+export interface MissionStepInput {
+  id?: string;
+  title: string;
+  is_done?: boolean;
+  assignee_ids?: string[];
+}
+
 export interface Mission {
   id: string;
   title: string;
@@ -86,6 +101,7 @@ export interface Mission {
   points_reward: number | null;
   money_reward: number;
   min_rank: RankId;
+  max_participants: number | null;
   is_custom: boolean;
   is_free: boolean;
   is_confidential: boolean;
@@ -97,6 +113,7 @@ export interface Mission {
   points_credited: boolean;
   is_joined?: boolean;
   assignees: MissionAssignee[];
+  steps: MissionStep[];
 }
 
 export interface DiscordWebhookSettings {
