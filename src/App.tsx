@@ -147,7 +147,9 @@ export function App() {
   const canSeeDonations = can("donations.view") || can("donations.edit");
   const canSeeGains = can("gains.view") || can("gains.edit");
   const canSeeExpenses = can("expenses.view") || can("expenses.edit");
-  const canSeeEconomy = canSeeDonations || canSeeGains || canSeeExpenses;
+  const canSeeTaxes = can("taxes.view") || can("taxes.edit");
+  const canSeeEconomy =
+    canSeeDonations || canSeeGains || canSeeExpenses || canSeeTaxes;
 
   async function handleLogout() {
     await logoutDiscord();
@@ -239,12 +241,15 @@ export function App() {
         )}
         {view === "economy" && canSeeEconomy && (
           <EconomyPage
+            ranks={ranks}
             canSeeDonations={canSeeDonations}
             canEditDonations={can("donations.edit")}
             canSeeGains={canSeeGains}
             canEditGains={can("gains.edit")}
             canSeeExpenses={canSeeExpenses}
             canEditExpenses={can("expenses.edit")}
+            canSeeTaxes={canSeeTaxes}
+            canEditTaxes={can("taxes.edit")}
           />
         )}
       </main>

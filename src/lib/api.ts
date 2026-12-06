@@ -28,6 +28,8 @@ import type {
   ReportStatus,
   Role,
   Summary,
+  TaxStatus,
+  TaxWeekResponse,
   TopDonor,
 } from "@/types";
 import type { RankId, RankInfo } from "@/lib/ranks";
@@ -868,4 +870,53 @@ export async function deleteUser(userId: string): Promise<void> {
     `/api/admin/users/${encodeURIComponent(userId)}`,
     { method: "DELETE" },
   );
+}
+
+/* ===== Impôts hebdomadaires ===== */
+
+export async function fetchTaxes(weekKey?: string): Promise<TaxWeekResponse | null> {
+  const qs = weekKey ? `?week=${encodeURIComponent(weekKey)}` : "";
+  return apiJson<TaxWeekResponse>(`/api/taxes${qs}`);
+}
+
+export async function saveTaxSettings(data: {
+  default_amount: number;
+  week_key?: string;
+  late_start_week?: string;
+}): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>("/api/taxes/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function saveTaxPayment(data: {
+  week_key: string;
+  citizen_id: string;
+  status: TaxStatus;
+  amount?: number;
+  note?: string | null;
+}): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>("/api/taxes/payment", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function exemptAbsentTaxes(
+  weekKey: string,
+): Promise<{ ok: boolean; count: number } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean; count: number }>(
+    "/api/taxes/exempt-absent",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ week_key: weekKey }),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
 }

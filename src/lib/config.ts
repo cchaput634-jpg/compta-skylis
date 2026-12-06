@@ -40,6 +40,8 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "gains.edit": "Enregistrer / modifier les gains",
   "expenses.view": "Voir les dépenses",
   "expenses.edit": "Enregistrer / modifier les dépenses",
+  "taxes.view": "Voir les impôts par membre",
+  "taxes.edit": "Gérer les impôts par membre",
 };
 
 /* Groupes affichés dans l'éditeur de rôle. */
@@ -109,6 +111,10 @@ export const PERMISSION_GROUPS: Array<{
   {
     title: "Économie — Dépenses",
     perms: [{ key: "expenses.view" }, { key: "expenses.edit" }],
+  },
+  {
+    title: "Économie — Impôts",
+    perms: [{ key: "taxes.view" }, { key: "taxes.edit" }],
   },
   {
     title: "Administration",

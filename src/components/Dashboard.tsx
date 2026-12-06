@@ -7,6 +7,7 @@ import {
   Coins,
   Crown,
   HandCoins,
+  Landmark,
   Medal,
   Scale,
   ScrollText,
@@ -210,40 +211,58 @@ export function Dashboard({
       </div>
 
       {/* Détail économie si autorisé */}
-      {canSeeEconomy && (summary?.donations || summary?.gains || summary?.expenses) && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {summary?.donations && (
-            <StatCard
-              icon={<HandCoins className="h-5 w-5" />}
-              label="Dons reçus"
-              value={loading ? "…" : <Amount n={summary.donations.total} size="md" />}
-              sub={`${summary.donations.n} enregistrement${summary.donations.n > 1 ? "s" : ""}`}
-              tone="sky"
-              onClick={() => onNavigate("economy")}
-            />
-          )}
-          {summary?.gains && (
-            <StatCard
-              icon={<Sparkles className="h-5 w-5" />}
-              label="Gains"
-              value={loading ? "…" : <Amount n={summary.gains.total} size="md" />}
-              sub={`${summary.gains.n} enregistrement${summary.gains.n > 1 ? "s" : ""}`}
-              tone="sky"
-              onClick={() => onNavigate("economy")}
-            />
-          )}
-          {summary?.expenses && (
-            <StatCard
-              icon={<Coins className="h-5 w-5" />}
-              label="Dépenses"
-              value={loading ? "…" : <Amount n={summary.expenses.total} size="md" />}
-              sub={`${summary.expenses.n} enregistrement${summary.expenses.n > 1 ? "s" : ""}`}
-              tone="sky"
-              onClick={() => onNavigate("economy")}
-            />
-          )}
-        </div>
-      )}
+      {canSeeEconomy &&
+        (summary?.donations ||
+          summary?.gains ||
+          summary?.taxes ||
+          summary?.expenses) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {summary?.donations && (
+              <StatCard
+                icon={<HandCoins className="h-5 w-5" />}
+                label="Dons reçus"
+                value={loading ? "…" : <Amount n={summary.donations.total} size="md" />}
+                sub={`${summary.donations.n} enregistrement${summary.donations.n > 1 ? "s" : ""}`}
+                tone="sky"
+                onClick={() => onNavigate("economy")}
+              />
+            )}
+            {summary?.gains && (
+              <StatCard
+                icon={<Sparkles className="h-5 w-5" />}
+                label="Gains"
+                value={loading ? "…" : <Amount n={summary.gains.total} size="md" />}
+                sub={`${summary.gains.n} enregistrement${summary.gains.n > 1 ? "s" : ""}`}
+                tone="sky"
+                onClick={() => onNavigate("economy")}
+              />
+            )}
+            {summary?.taxes && (
+              <StatCard
+                icon={<Landmark className="h-5 w-5" />}
+                label="Impôts collectés"
+                value={loading ? "…" : <Amount n={summary.taxes.total} size="md" />}
+                sub={
+                  summary.taxes.late_citizens > 0
+                    ? `⚠ ${summary.taxes.late_citizens} membre${summary.taxes.late_citizens > 1 ? "s" : ""} en retard`
+                    : `${summary.taxes.n} paiement${summary.taxes.n > 1 ? "s" : ""}`
+                }
+                tone={summary.taxes.late_citizens > 0 ? "red" : "sky"}
+                onClick={() => onNavigate("economy")}
+              />
+            )}
+            {summary?.expenses && (
+              <StatCard
+                icon={<Coins className="h-5 w-5" />}
+                label="Dépenses"
+                value={loading ? "…" : <Amount n={summary.expenses.total} size="md" />}
+                sub={`${summary.expenses.n} enregistrement${summary.expenses.n > 1 ? "s" : ""}`}
+                tone="sky"
+                onClick={() => onNavigate("economy")}
+              />
+            )}
+          </div>
+        )}
 
       {/* Aperçu des missions en cours */}
       <div className="card p-6">

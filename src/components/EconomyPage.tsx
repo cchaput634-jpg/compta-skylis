@@ -1,33 +1,43 @@
 import { useEffect, useState } from "react";
-import { Coins, HandCoins, Sparkles } from "lucide-react";
+import { Coins, HandCoins, Landmark, Sparkles } from "lucide-react";
+import type { RankInfo } from "@/lib/ranks";
 import { DonationsPage } from "./DonationsPage";
 import { GainsPage } from "./GainsPage";
 import { ExpensesPage } from "./ExpensesPage";
+import { TaxesPage } from "./TaxesPage";
 
-export type EconomyTab = "donations" | "gains" | "expenses";
+export type EconomyTab = "donations" | "gains" | "expenses" | "taxes";
 
 interface Props {
+  ranks: RankInfo[];
   canSeeDonations: boolean;
   canEditDonations: boolean;
   canSeeGains: boolean;
   canEditGains: boolean;
   canSeeExpenses: boolean;
   canEditExpenses: boolean;
+  canSeeTaxes: boolean;
+  canEditTaxes: boolean;
 }
 
 export function EconomyPage({
+  ranks,
   canSeeDonations,
   canEditDonations,
   canSeeGains,
   canEditGains,
   canSeeExpenses,
   canEditExpenses,
+  canSeeTaxes,
+  canEditTaxes,
 }: Props) {
   const firstAvailable: EconomyTab = canSeeDonations
     ? "donations"
     : canSeeGains
       ? "gains"
-      : "expenses";
+      : canSeeExpenses
+        ? "expenses"
+        : "taxes";
 
   const [tab, setTab] = useState<EconomyTab>(firstAvailable);
 
@@ -35,7 +45,8 @@ export function EconomyPage({
     if (tab === "donations" && !canSeeDonations) setTab(firstAvailable);
     if (tab === "gains" && !canSeeGains) setTab(firstAvailable);
     if (tab === "expenses" && !canSeeExpenses) setTab(firstAvailable);
-  }, [tab, canSeeDonations, canSeeGains, canSeeExpenses, firstAvailable]);
+    if (tab === "taxes" && !canSeeTaxes) setTab(firstAvailable);
+  }, [tab, canSeeDonations, canSeeGains, canSeeExpenses, canSeeTaxes, firstAvailable]);
 
   return (
     <div>
@@ -66,6 +77,14 @@ export function EconomyPage({
               label="Dépenses"
             />
           )}
+          {canSeeTaxes && (
+            <SubTabBtn
+              active={tab === "taxes"}
+              onClick={() => setTab("taxes")}
+              icon={<Landmark className="h-4 w-4" />}
+              label="Impôts"
+            />
+          )}
         </div>
       </div>
 
@@ -75,6 +94,9 @@ export function EconomyPage({
       {tab === "gains" && canSeeGains && <GainsPage canEdit={canEditGains} />}
       {tab === "expenses" && canSeeExpenses && (
         <ExpensesPage canEdit={canEditExpenses} />
+      )}
+      {tab === "taxes" && canSeeTaxes && (
+        <TaxesPage ranks={ranks} canEdit={canEditTaxes} />
       )}
     </div>
   );

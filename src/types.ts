@@ -250,10 +250,55 @@ export interface TopDonor {
   last_donation: number;
 }
 
+export type TaxStatus = "unpaid" | "paid" | "exempt";
+
+export interface TaxLateWeek {
+  week_key: string;
+  amount: number;
+}
+
+export interface TaxMemberRow {
+  citizen_id: string;
+  name: string;
+  title: string | null;
+  rank_id: RankId;
+  is_absent: boolean;
+  absence_note: string | null;
+  status: TaxStatus;
+  amount: number;
+  has_custom_amount: boolean;
+  note: string | null;
+  paid_at: number | null;
+  late_weeks: TaxLateWeek[];
+  late_total: number;
+}
+
+export interface TaxWeekResponse {
+  week_key: string;
+  current_week_key: string;
+  late_start_week: string;
+  is_past: boolean;
+  is_tracked: boolean;
+  default_amount: number;
+  global_default_amount: number;
+  tracked_weeks: Array<{ week_key: string; default_amount: number }>;
+  totals: {
+    paid_count: number;
+    unpaid_count: number;
+    exempt_count: number;
+    paid_amount: number;
+    expected_unpaid_amount: number;
+    late_citizens_count: number;
+    late_total_amount: number;
+  };
+  rows: TaxMemberRow[];
+}
+
 export interface Summary {
   donations: { n: number; total: number } | null;
   gains: { n: number; total: number } | null;
   expenses: { n: number; total: number } | null;
+  taxes: { n: number; total: number; late_citizens: number } | null;
   citizens: { n: number } | null;
   balance: number | null;
   missions?: {
@@ -312,4 +357,6 @@ export type PermissionKey =
   | "gains.view"
   | "gains.edit"
   | "expenses.view"
-  | "expenses.edit";
+  | "expenses.edit"
+  | "taxes.view"
+  | "taxes.edit";

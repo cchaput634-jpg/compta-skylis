@@ -39,6 +39,8 @@ export const PERMISSIONS = [
   "gains.edit",
   "expenses.view",
   "expenses.edit",
+  "taxes.view",
+  "taxes.edit",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

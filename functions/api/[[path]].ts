@@ -85,6 +85,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "donations") return handleDonations(request, env, parts);
   if (section === "gains") return handleGains(request, env, parts);
   if (section === "expenses") return handleExpenses(request, env, parts);
+  if (section === "taxes") return handleTaxes(request, env, parts);
   if (section === "summary") return handleSummary(request, env, parts);
   if (section === "stats") return handleStats(request, env, parts);
   if (section === "options") return handleOptions(request, env, parts);
@@ -3411,6 +3412,468 @@ async function handleExpenses(
 }
 
 /* =========================================================
+   IMPÔTS HEBDOMADAIRES PAR MEMBRE (TRÉSORERIE)
+   ========================================================= */
+
+const VALID_TAX_STATUSES = new Set(["unpaid", "paid", "exempt"]);
+
+function getParisYmd(nowMs = Date.now()): { y: number; m: number; d: number; dow: number } {
+  // Date locale Europe/Paris (évite les décalages minuit UTC vs heure française)
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Paris",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(nowMs));
+  const y = Number(parts.find((p) => p.type === "year")?.value ?? "2026");
+  const m = Number(parts.find((p) => p.type === "month")?.value ?? "1");
+  const d = Number(parts.find((p) => p.type === "day")?.value ?? "1");
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Dim, 1=Lun, ...
+  return { y, m, d, dow };
+}
+
+function formatYmdUtc(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${dd}`;
+}
+
+function getCurrentWeekKey(nowMs = Date.now()): string {
+  const { y, m, d, dow } = getParisYmd(nowMs);
+  const diff = dow === 0 ? -6 : 1 - dow;
+  return formatYmdUtc(new Date(Date.UTC(y, m - 1, d + diff)));
+}
+
+function getNextMondayWeekKey(nowMs = Date.now()): string {
+  const { y, m, d, dow } = getParisYmd(nowMs);
+  // Si dimanche (0) -> demain lundi (+1). Sinon -> lundi de la semaine suivante (8 - dow).
+  const add = dow === 0 ? 1 : 8 - dow;
+  return formatYmdUtc(new Date(Date.UTC(y, m - 1, d + add)));
+}
+
+async function getOrInitTaxLateStartWeek(env: Env): Promise<string> {
+  const existing = await getSetting(env, "tax_late_start_week");
+  if (isValidWeekKey(existing)) return existing;
+  const nextMon = getNextMondayWeekKey();
+  await setSetting(env, "tax_late_start_week", nextMon);
+  return nextMon;
+}
+
+function isValidWeekKey(s: string | null): s is string {
+  return Boolean(s && /^\d{4}-\d{2}-\d{2}$/.test(s));
+}
+
+function weekEndTimestamp(weekKey: string): number {
+  const [y, m, d] = weekKey.split("-").map(Number);
+  return Date.UTC(y, m - 1, d + 7) - 1;
+}
+
+async function computeLateTaxesByCitizen(
+  env: Env,
+  currentWeekKey: string,
+  citizens: Array<{ id: string; created_at: number }>,
+  lateStartWeek?: string,
+): Promise<Record<string, Array<{ week_key: string; amount: number }>>> {
+  const minWeek = lateStartWeek ?? (await getOrInitTaxLateStartWeek(env));
+  const [pastWeeksRes, pastPaymentsRes] = await Promise.all([
+    env.DB.prepare(
+      "SELECT week_key, default_amount FROM tax_weeks WHERE week_key < ? AND week_key >= ? ORDER BY week_key DESC",
+    )
+      .bind(currentWeekKey, minWeek)
+      .all<{ week_key: string; default_amount: number }>(),
+    env.DB.prepare(
+      "SELECT week_key, citizen_id, status, amount FROM tax_payments WHERE week_key < ? AND week_key >= ?",
+    )
+      .bind(currentWeekKey, minWeek)
+      .all<{
+        week_key: string;
+        citizen_id: string;
+        status: string;
+        amount: number;
+      }>(),
+  ]);
+
+  const pastWeeks = pastWeeksRes.results ?? [];
+  if (pastWeeks.length === 0) return {};
+
+  const payMap = new Map<string, { status: string; amount: number }>();
+  for (const p of pastPaymentsRes.results ?? []) {
+    payMap.set(`${p.week_key}:${p.citizen_id}`, {
+      status: p.status,
+      amount: p.amount,
+    });
+  }
+
+  const result: Record<string, Array<{ week_key: string; amount: number }>> = {};
+  for (const tw of pastWeeks) {
+    const endTs = weekEndTimestamp(tw.week_key);
+    for (const c of citizens) {
+      const p = payMap.get(`${tw.week_key}:${c.id}`);
+      if (!p && c.created_at > endTs) continue;
+      if (!p || p.status === "unpaid") {
+        const owed = p && p.amount > 0 ? p.amount : tw.default_amount;
+        (result[c.id] ??= []).push({ week_key: tw.week_key, amount: owed });
+      }
+    }
+  }
+  return result;
+}
+
+async function handleTaxes(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/taxes?week=YYYY-MM-DD
+  if (!parts[2] && request.method === "GET") {
+    const user = await getSessionUser(env, request);
+    if (!user) return json({ error: "Non connecté" }, 401);
+    const { permissions, isSuper } = await getUserPermissions(env, user.discord_id);
+    if (!isSuper && !permissions.has("taxes.view") && !permissions.has("taxes.edit")) {
+      return json({ error: "Accès refusé aux impôts." }, 403);
+    }
+
+    const url = new URL(request.url);
+    const reqWeek = url.searchParams.get("week");
+    const currentWeekKey = getCurrentWeekKey();
+    const weekKey = isValidWeekKey(reqWeek) ? reqWeek : currentWeekKey;
+
+    const [ranks, globalDefaultStr, lateStartWeek, weeksRes, citizensRes, weekPaymentsRes] =
+      await Promise.all([
+        loadRanks(env),
+        getSetting(env, "tax_default_amount"),
+        getOrInitTaxLateStartWeek(env),
+        env.DB.prepare(
+          "SELECT week_key, default_amount FROM tax_weeks ORDER BY week_key DESC",
+        ).all<{ week_key: string; default_amount: number }>(),
+        env.DB.prepare(
+          `SELECT id, name, title, rank_id, is_absent, absence_note, created_at
+             FROM citizens
+            ORDER BY name COLLATE NOCASE`,
+        ).all<{
+          id: string;
+          name: string;
+          title: string | null;
+          rank_id: string | null;
+          is_absent: number;
+          absence_note: string | null;
+          created_at: number;
+        }>(),
+        env.DB.prepare(
+          `SELECT citizen_id, status, amount, note, paid_at
+             FROM tax_payments
+            WHERE week_key = ?`,
+        )
+          .bind(weekKey)
+          .all<{
+            citizen_id: string;
+            status: string;
+            amount: number;
+            note: string | null;
+            paid_at: number | null;
+          }>(),
+      ]);
+
+    const globalDefault = Math.max(0, Number(globalDefaultStr ?? "0") || 0);
+    const trackedWeeks = weeksRes.results ?? [];
+    const weekRow = trackedWeeks.find((w) => w.week_key === weekKey) ?? null;
+    const weekDefaultAmount = weekRow ? weekRow.default_amount : globalDefault;
+
+    const citizens = citizensRes.results ?? [];
+    const payByCitizen = new Map(
+      (weekPaymentsRes.results ?? []).map((p) => [p.citizen_id, p]),
+    );
+    const lateByCitizen = await computeLateTaxesByCitizen(
+      env,
+      currentWeekKey,
+      citizens,
+      lateStartWeek,
+    );
+
+    let paidCount = 0;
+    let unpaidCount = 0;
+    let exemptCount = 0;
+    let paidAmount = 0;
+    let expectedUnpaidAmount = 0;
+    let lateCitizensCount = 0;
+    let lateTotalAmount = 0;
+
+    const rows = citizens.map((c) => {
+      const p = payByCitizen.get(c.id);
+      const status =
+        p && VALID_TAX_STATUSES.has(p.status)
+          ? (p.status as "unpaid" | "paid" | "exempt")
+          : "unpaid";
+      const amount =
+        status === "exempt"
+          ? 0
+          : p
+            ? p.amount
+            : weekDefaultAmount;
+      if (status === "paid") {
+        paidCount++;
+        paidAmount += amount;
+      } else if (status === "exempt") {
+        exemptCount++;
+      } else {
+        unpaidCount++;
+        expectedUnpaidAmount += amount;
+      }
+
+      const lateWeeks = lateByCitizen[c.id] ?? [];
+      const lateTotal = lateWeeks.reduce((acc, lw) => acc + lw.amount, 0);
+      if (lateWeeks.length > 0) {
+        lateCitizensCount++;
+        lateTotalAmount += lateTotal;
+      }
+
+      return {
+        citizen_id: c.id,
+        name: c.name,
+        title: c.title,
+        rank_id: normalizeRankId(ranks, c.rank_id),
+        is_absent: c.is_absent === 1,
+        absence_note: c.absence_note,
+        status,
+        amount,
+        has_custom_amount: Boolean(p && status !== "exempt" && p.amount !== weekDefaultAmount),
+        note: p?.note ?? null,
+        paid_at: p?.paid_at ?? null,
+        late_weeks: lateWeeks,
+        late_total: lateTotal,
+      };
+    });
+
+    return json({
+      week_key: weekKey,
+      current_week_key: currentWeekKey,
+      late_start_week: lateStartWeek,
+      is_past: weekKey < currentWeekKey && weekKey >= lateStartWeek,
+      is_tracked: Boolean(weekRow),
+      default_amount: weekDefaultAmount,
+      global_default_amount: globalDefault,
+      tracked_weeks: trackedWeeks,
+      totals: {
+        paid_count: paidCount,
+        unpaid_count: unpaidCount,
+        exempt_count: exemptCount,
+        paid_amount: paidAmount,
+        expected_unpaid_amount: expectedUnpaidAmount,
+        late_citizens_count: lateCitizensCount,
+        late_total_amount: lateTotalAmount,
+      },
+      rows,
+    });
+  }
+
+  // PUT /api/taxes/settings — définir le montant par défaut (global + semaine affichée)
+  if (parts[2] === "settings" && request.method === "PUT") {
+    const guard = await requirePermission(env, request, "taxes.edit");
+    if (guard instanceof Response) return guard;
+    const body = await readJsonBody(request);
+    const defaultAmount = Math.max(0, Math.floor(num(body.default_amount) ?? 0));
+    const weekKey = isValidWeekKey(str(body.week_key))
+      ? str(body.week_key)!
+      : getCurrentWeekKey();
+    const lateStartWeek = str(body.late_start_week);
+    const now = Date.now();
+
+    await setSetting(env, "tax_default_amount", String(defaultAmount));
+    if (isValidWeekKey(lateStartWeek)) {
+      await setSetting(env, "tax_late_start_week", lateStartWeek);
+    }
+    await env.DB.prepare(
+      `INSERT INTO tax_weeks (week_key, default_amount, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(week_key) DO UPDATE SET default_amount = excluded.default_amount`,
+    )
+      .bind(weekKey, defaultAmount, now)
+      .run();
+
+    await logAction(
+      env,
+      guard.user,
+      "economy",
+      "Impôts — montant par défaut",
+      `${defaultAmount} C (semaine du ${weekKey})`,
+    );
+    return json({ ok: true, default_amount: defaultAmount, week_key: weekKey });
+  }
+
+  // PUT /api/taxes/payment — mettre à jour le statut/montant/note d'un membre pour une semaine
+  if (parts[2] === "payment" && request.method === "PUT") {
+    const guard = await requirePermission(env, request, "taxes.edit");
+    if (guard instanceof Response) return guard;
+    const body = await readJsonBody(request);
+    const weekKey = str(body.week_key);
+    const citizenId = str(body.citizen_id);
+    const status = str(body.status);
+    if (!isValidWeekKey(weekKey)) return json({ error: "Semaine invalide" }, 400);
+    if (!citizenId) return json({ error: "Skyborn manquant" }, 400);
+    if (!status || !VALID_TAX_STATUSES.has(status)) {
+      return json({ error: "Statut invalide" }, 400);
+    }
+
+    const [citizen, weekRow, globalDefaultStr, existing] = await Promise.all([
+      env.DB.prepare("SELECT id, name FROM citizens WHERE id = ?")
+        .bind(citizenId)
+        .first<{ id: string; name: string }>(),
+      env.DB.prepare("SELECT week_key, default_amount FROM tax_weeks WHERE week_key = ?")
+        .bind(weekKey)
+        .first<{ week_key: string; default_amount: number }>(),
+      getSetting(env, "tax_default_amount"),
+      env.DB.prepare(
+        "SELECT status, amount, note, paid_at FROM tax_payments WHERE week_key = ? AND citizen_id = ?",
+      )
+        .bind(weekKey, citizenId)
+        .first<{
+          status: string;
+          amount: number;
+          note: string | null;
+          paid_at: number | null;
+        }>(),
+    ]);
+    if (!citizen) return json({ error: "Skyborn inconnu" }, 404);
+
+    const now = Date.now();
+    const globalDefault = Math.max(0, Number(globalDefaultStr ?? "0") || 0);
+    const weekDefault = weekRow ? weekRow.default_amount : globalDefault;
+
+    if (!weekRow) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO tax_weeks (week_key, default_amount, created_at) VALUES (?, ?, ?)",
+      )
+        .bind(weekKey, weekDefault, now)
+        .run();
+    }
+
+    const rawAmount = body.amount !== undefined ? num(body.amount) : null;
+    const nextAmount =
+      status === "exempt"
+        ? 0
+        : rawAmount !== null
+          ? Math.max(0, Math.floor(rawAmount))
+          : existing && existing.status !== "exempt"
+            ? existing.amount
+            : weekDefault;
+    const nextNote =
+      body.note !== undefined ? str(body.note) : existing?.note ?? null;
+    const nextPaidAt =
+      status === "paid" ? existing?.paid_at ?? now : null;
+
+    await env.DB.prepare(
+      `INSERT INTO tax_payments (week_key, citizen_id, status, amount, note, paid_at, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(week_key, citizen_id) DO UPDATE SET
+         status     = excluded.status,
+         amount     = excluded.amount,
+         note       = excluded.note,
+         paid_at    = excluded.paid_at,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(
+        weekKey,
+        citizenId,
+        status,
+        nextAmount,
+        nextNote,
+        nextPaidAt,
+        guard.user.discord_id,
+        now,
+      )
+      .run();
+
+    if (status === "paid") {
+      await logAction(
+        env,
+        guard.user,
+        "economy",
+        `Impôt payé (+${nextAmount} C)`,
+        `${citizen.name} · semaine ${weekKey}`,
+      );
+    } else if (status === "exempt") {
+      await logAction(
+        env,
+        guard.user,
+        "economy",
+        "Impôt exonéré",
+        `${citizen.name} · semaine ${weekKey}`,
+      );
+    }
+    return json({ ok: true });
+  }
+
+  // POST /api/taxes/exempt-absent — exonérer tous les membres absents encore en attente sur la semaine
+  if (parts[2] === "exempt-absent" && request.method === "POST") {
+    const guard = await requirePermission(env, request, "taxes.edit");
+    if (guard instanceof Response) return guard;
+    const body = await readJsonBody(request);
+    const weekKey = isValidWeekKey(str(body.week_key))
+      ? str(body.week_key)!
+      : getCurrentWeekKey();
+    const now = Date.now();
+
+    const [weekRow, globalDefaultStr, absentsRes, existingRes] = await Promise.all([
+      env.DB.prepare("SELECT week_key FROM tax_weeks WHERE week_key = ?")
+        .bind(weekKey)
+        .first<{ week_key: string }>(),
+      getSetting(env, "tax_default_amount"),
+      env.DB.prepare(
+        "SELECT id, absence_note FROM citizens WHERE is_absent = 1",
+      ).all<{ id: string; absence_note: string | null }>(),
+      env.DB.prepare(
+        "SELECT citizen_id, status FROM tax_payments WHERE week_key = ?",
+      )
+        .bind(weekKey)
+        .all<{ citizen_id: string; status: string }>(),
+    ]);
+
+    if (!weekRow) {
+      const globalDefault = Math.max(0, Number(globalDefaultStr ?? "0") || 0);
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO tax_weeks (week_key, default_amount, created_at) VALUES (?, ?, ?)",
+      )
+        .bind(weekKey, globalDefault, now)
+        .run();
+    }
+
+    const statusByCitizen = new Map(
+      (existingRes.results ?? []).map((p) => [p.citizen_id, p.status]),
+    );
+    let count = 0;
+    for (const c of absentsRes.results ?? []) {
+      const st = statusByCitizen.get(c.id);
+      if (st === "paid" || st === "exempt") continue;
+      await env.DB.prepare(
+        `INSERT INTO tax_payments (week_key, citizen_id, status, amount, note, paid_at, updated_by, updated_at)
+         VALUES (?, ?, 'exempt', 0, ?, NULL, ?, ?)
+         ON CONFLICT(week_key, citizen_id) DO UPDATE SET
+           status = 'exempt', amount = 0, note = excluded.note, paid_at = NULL,
+           updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      )
+        .bind(weekKey, c.id, c.absence_note || "Absent", guard.user.discord_id, now)
+        .run();
+      count++;
+    }
+
+    if (count > 0) {
+      await logAction(
+        env,
+        guard.user,
+        "economy",
+        `Absents exonérés d'impôt (${count})`,
+        `Semaine ${weekKey}`,
+      );
+    }
+    return json({ ok: true, count });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
    RÉSUMÉ (dashboard)
    ========================================================= */
 
@@ -3427,6 +3890,8 @@ async function handleSummary(
   const canViewDon = isSuper || permissions.has("donations.view") || permissions.has("donations.edit");
   const canViewGain = isSuper || permissions.has("gains.view") || permissions.has("gains.edit");
   const canViewExp = isSuper || permissions.has("expenses.view") || permissions.has("expenses.edit");
+  const canViewTax = isSuper || permissions.has("taxes.view") || permissions.has("taxes.edit");
+  const canSeeBalance = canViewDon && canViewGain && canViewExp;
   const canViewCit =
     isSuper ||
     permissions.has("citizens.view") ||
@@ -3441,7 +3906,7 @@ async function handleSummary(
     permissions.has("missions.manage");
   const canConfidential = isSuper || permissions.has("missions.confidential");
 
-  const [donRow, gainRow, expRow, citRow, myRolesRes, myCitizenRow] =
+  const [donRow, gainRow, expRow, taxRow, citRow, myRolesRes, myCitizenRow] =
     await Promise.all([
       canViewDon
         ? env.DB.prepare(
@@ -3456,6 +3921,11 @@ async function handleSummary(
       canViewExp
         ? env.DB.prepare(
             "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM expenses",
+          ).first<{ n: number; total: number }>()
+        : Promise.resolve({ n: 0, total: 0 }),
+      canViewTax || canSeeBalance
+        ? env.DB.prepare(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM tax_payments WHERE status = 'paid'",
           ).first<{ n: number; total: number }>()
         : Promise.resolve({ n: 0, total: 0 }),
       canViewCit
@@ -3552,16 +4022,37 @@ async function handleSummary(
     : null;
   const myPts = myCitizenRow?.points ?? 0;
 
-  // Solde = (dons + gains) - dépenses, calculé seulement si le user voit TOUT
-  const canSeeBalance = canViewDon && canViewGain && canViewExp;
+  let lateTaxCitizens = 0;
+  if (canViewTax) {
+    const allCitizens = await env.DB.prepare(
+      "SELECT id, created_at FROM citizens",
+    ).all<{ id: string; created_at: number }>();
+    const lateMap = await computeLateTaxesByCitizen(
+      env,
+      getCurrentWeekKey(),
+      allCitizens.results ?? [],
+    );
+    lateTaxCitizens = Object.keys(lateMap).length;
+  }
 
+  // Solde = (dons + gains + impôts payés) - dépenses, calculé si le user voit les postes principaux
   return json({
     donations: canViewDon ? donRow : null,
     gains: canViewGain ? gainRow : null,
     expenses: canViewExp ? expRow : null,
+    taxes: canViewTax
+      ? {
+          n: taxRow?.n ?? 0,
+          total: taxRow?.total ?? 0,
+          late_citizens: lateTaxCitizens,
+        }
+      : null,
     citizens: canViewCit ? citRow : null,
     balance: canSeeBalance
-      ? (donRow?.total ?? 0) + (gainRow?.total ?? 0) - (expRow?.total ?? 0)
+      ? (donRow?.total ?? 0) +
+        (gainRow?.total ?? 0) +
+        (taxRow?.total ?? 0) -
+        (expRow?.total ?? 0)
       : null,
     missions: missionsSummary,
     rankAlerts,
@@ -4154,6 +4645,22 @@ async function ensureSchema(env: Env) {
        id TEXT PRIMARY KEY, label TEXT NOT NULL, category TEXT,
        amount INTEGER NOT NULL, occurred_at INTEGER NOT NULL,
        description TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS tax_weeks (
+       week_key TEXT PRIMARY KEY,
+       default_amount INTEGER NOT NULL DEFAULT 0,
+       created_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS tax_payments (
+       week_key TEXT NOT NULL,
+       citizen_id TEXT NOT NULL,
+       status TEXT NOT NULL DEFAULT 'unpaid',
+       amount INTEGER NOT NULL DEFAULT 0,
+       note TEXT,
+       paid_at INTEGER,
+       updated_by TEXT,
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (week_key, citizen_id)
      )`,
     `CREATE TABLE IF NOT EXISTS settings (
        key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
