@@ -1009,7 +1009,7 @@ async function handleCitizens(
       loadRanks(env),
       env.DB.prepare(
         `SELECT id, name, title, rank_id, points, is_absent, absence_note,
-                discord_id, notes, created_at, updated_at
+                bipeur, discord_id, notes, created_at, updated_at
            FROM citizens
           ORDER BY name COLLATE NOCASE`,
       ).all<{
@@ -1020,6 +1020,7 @@ async function handleCitizens(
         points: number | null;
         is_absent: number | null;
         absence_note: string | null;
+        bipeur: string | null;
         discord_id: string | null;
         notes: string | null;
         created_at: number;
@@ -1065,6 +1066,7 @@ async function handleCitizens(
           rank_id: rankId,
           is_absent: (c.is_absent ?? 0) === 1,
           absence_note: c.absence_note ?? null,
+          bipeur: c.bipeur ?? null,
           discord_id: c.discord_id,
           notes: c.notes,
           created_at: c.created_at,
@@ -1093,10 +1095,11 @@ async function handleCitizens(
     const discordId = str(body.discord_id);
     const isAbsent = body.is_absent ? 1 : 0;
     const absenceNote = isAbsent ? str(body.absence_note) : null;
+    const bipeur = str(body.bipeur);
     await env.DB.prepare(
       `INSERT INTO citizens
-         (id, name, title, rank_id, points, is_absent, absence_note, discord_id, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+         (id, name, title, rank_id, points, is_absent, absence_note, bipeur, discord_id, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
@@ -1105,6 +1108,7 @@ async function handleCitizens(
         rankId,
         isAbsent,
         absenceNote,
+        bipeur,
         discordId,
         str(body.notes),
         now,
@@ -1261,7 +1265,7 @@ async function handleCitizens(
     if (guard instanceof Response) return guard;
 
     const existing = await env.DB.prepare(
-      "SELECT id, name, rank_id, is_absent, absence_note FROM citizens WHERE id = ?",
+      "SELECT id, name, rank_id, is_absent, absence_note, bipeur FROM citizens WHERE id = ?",
     )
       .bind(id)
       .first<{
@@ -1270,6 +1274,7 @@ async function handleCitizens(
         rank_id: string | null;
         is_absent: number | null;
         absence_note: string | null;
+        bipeur: string | null;
       }>();
     if (!existing) return json({ error: "Skyborn inconnu" }, 404);
 
@@ -1332,6 +1337,8 @@ async function handleCitizens(
       : null;
 
     const discordId = str(body.discord_id);
+    const nextBipeur =
+      body.bipeur !== undefined ? str(body.bipeur) : existing.bipeur;
     await env.DB.prepare(
       `UPDATE citizens
           SET name         = COALESCE(?, name),
@@ -1339,6 +1346,7 @@ async function handleCitizens(
               rank_id      = ?,
               is_absent    = ?,
               absence_note = ?,
+              bipeur       = ?,
               discord_id   = ?,
               notes        = ?,
               updated_at   = ?
@@ -1350,6 +1358,7 @@ async function handleCitizens(
         rankId,
         nextAbsent,
         nextAbsenceNote,
+        nextBipeur,
         discordId,
         str(body.notes),
         now,
@@ -4564,6 +4573,7 @@ async function ensureSchema(env: Env) {
        id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT,
        rank_id TEXT NOT NULL DEFAULT 'citoyen',
        points INTEGER NOT NULL DEFAULT 0,
+       bipeur TEXT,
        discord_id TEXT, notes TEXT,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
@@ -4691,6 +4701,7 @@ async function ensureSchema(env: Env) {
     "ALTER TABLE citizens ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE citizens ADD COLUMN is_absent INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE citizens ADD COLUMN absence_note TEXT",
+    "ALTER TABLE citizens ADD COLUMN bipeur TEXT",
     "ALTER TABLE notes ADD COLUMN pos_x REAL",
     "ALTER TABLE notes ADD COLUMN pos_y REAL",
     "ALTER TABLE missions ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0",

@@ -37,6 +37,7 @@ export interface Citizen {
   rank_id: RankId;
   is_absent: boolean;
   absence_note: string | null;
+  bipeur: string | null;
   discord_id: string | null;
   notes: string | null;
   created_at: number;

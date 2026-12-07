@@ -207,6 +207,7 @@ export async function createCitizen(data: {
   rank_id?: RankId;
   is_absent?: boolean;
   absence_note?: string;
+  bipeur?: string;
   discord_id?: string;
   role_ids?: string[];
   notes?: string;
@@ -227,6 +228,7 @@ export async function updateCitizen(
     rank_id?: RankId;
     is_absent?: boolean;
     absence_note?: string | null;
+    bipeur?: string | null;
     discord_id?: string;
     role_ids?: string[];
     notes?: string;

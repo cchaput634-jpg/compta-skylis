@@ -11,6 +11,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  Radio,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -136,12 +137,12 @@ export function CitizensPage({
       }
       if (!q) return true;
       const rankName = getRank(ranks, c.rank_id).name;
-      const h = `${c.name} ${rankName} ${c.title ?? ""} ${c.roles.join(" ")} ${c.discord_id ?? ""} ${c.absence_note ?? ""}`.toLowerCase();
+      const h = `${c.name} ${rankName} ${c.title ?? ""} ${c.roles.join(" ")} ${c.bipeur ?? ""} ${c.discord_id ?? ""} ${c.absence_note ?? ""}`.toLowerCase();
       return h.includes(q);
     });
   }, [citizens, ranks, query, rankFilter, presenceFilter, statusFilter, showPointsCol]);
 
-  const colCount = 4 + (showPointsCol ? 1 : 0) + (canEdit || showPointsCol ? 1 : 0);
+  const colCount = 5 + (showPointsCol ? 1 : 0) + (canEdit || showPointsCol ? 1 : 0);
 
   return (
     <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
@@ -354,6 +355,7 @@ export function CitizensPage({
                 <th>Skyborn</th>
                 <th>Rang</th>
                 <th>Rôle(s)</th>
+                <th>Bipeur</th>
                 <th>Missions</th>
                 {showPointsCol && <th>Points & Statut</th>}
                 {(canEdit || showPointsCol) && (
@@ -430,6 +432,24 @@ export function CitizensPage({
                               </span>
                             ))}
                           </div>
+                        ) : (
+                          <span className="text-ink-soft/60 text-sm">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {c.bipeur ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(c.bipeur!).catch(() => {});
+                              showToastMessage(`Bipeur copié : ${c.bipeur}`);
+                            }}
+                            title="Cliquer pour copier le bipeur"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono bg-sky-100/80 dark:bg-sky-900/50 text-sky-900 dark:text-sky-100 border border-sky-300/70 dark:border-sky-600/50 hover:bg-sky-200/70 dark:hover:bg-sky-800/60 transition-colors cursor-pointer"
+                          >
+                            <Radio className="h-3 w-3 text-sky-600 dark:text-sky-400 shrink-0" />
+                            <span>{c.bipeur}</span>
+                          </button>
                         ) : (
                           <span className="text-ink-soft/60 text-sm">—</span>
                         )}
@@ -1209,6 +1229,7 @@ function CitizenFormModal({
   );
   const [isAbsent, setIsAbsent] = useState(citizen?.is_absent ?? false);
   const [absenceNote, setAbsenceNote] = useState(citizen?.absence_note ?? "");
+  const [bipeur, setBipeur] = useState(citizen?.bipeur ?? "");
   const [notes, setNotes] = useState(citizen?.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1254,6 +1275,7 @@ function CitizenFormModal({
       rank_id: rankId,
       is_absent: isAbsent,
       absence_note: isAbsent ? absenceNote.trim() || undefined : undefined,
+      bipeur: bipeur.trim() || undefined,
       title: trimmedDiscord ? undefined : title.trim() || undefined,
       discord_id: trimmedDiscord,
       role_ids:
@@ -1261,7 +1283,10 @@ function CitizenFormModal({
       notes: notes.trim() || undefined,
     };
     if (citizen) {
-      await updateCitizen(citizen.id, payload);
+      await updateCitizen(citizen.id, {
+        ...payload,
+        bipeur: bipeur.trim() || null,
+      });
     } else {
       const res = await createCitizen(payload);
       if ("error" in res) {
@@ -1287,7 +1312,7 @@ function CitizenFormModal({
         animate={{ scale: 1, y: 0, opacity: 1 }}
         exit={{ scale: 0.95, y: 20, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="card relative w-full max-w-lg p-6"
+        className="card relative w-full max-w-lg max-h-[90vh] overflow-auto fancy-scroll p-6"
       >
         <button
           type="button"
@@ -1428,6 +1453,18 @@ function CitizenFormModal({
                 placeholder="Motif ou date de retour prévue (optionnel)…"
               />
             )}
+          </div>
+          <div>
+            <label className="label flex items-center gap-1.5">
+              <Radio className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
+              <span>Bipeur</span>
+            </label>
+            <input
+              className="input"
+              value={bipeur}
+              onChange={(e) => setBipeur(e.target.value)}
+              placeholder="Ex: 402, #12, Fréquence…"
+            />
           </div>
           <div>
             <label className="label">Notes</label>
