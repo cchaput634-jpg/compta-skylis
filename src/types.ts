@@ -123,6 +123,10 @@ export interface DiscordWebhookSettings {
   missions_ping: string;
   announcements_configured: boolean;
   announcements_hint: string | null;
+  nebuleuse_configured: boolean;
+  nebuleuse_hint: string | null;
+  rituel_configured: boolean;
+  rituel_hint: string | null;
 }
 
 export type AnnouncementColor = "sky" | "gold" | "emerald" | "red" | "purple";

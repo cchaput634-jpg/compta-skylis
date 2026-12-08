@@ -214,8 +214,14 @@ async function sendAnnouncementDiscordWebhook(
 ): Promise<{ ok: boolean; error?: string; channelLabel: string }> {
   const ch =
     ANNOUNCEMENT_CHANNELS[payload.channel] ?? ANNOUNCEMENT_CHANNELS.citoyen;
-  const webhookUrl =
-    (await getSetting(env, ch.settingKey)) || ch.defaultWebhook;
+  const webhookUrl = await getSetting(env, ch.settingKey);
+  if (!webhookUrl) {
+    return {
+      ok: false,
+      error: `Aucun webhook configuré pour ${ch.label} — configure-le dans Admin → Discord.`,
+      channelLabel: ch.label,
+    };
+  }
   if (!webhookUrl) {
     return {
       ok: false,
@@ -1596,15 +1602,12 @@ async function setSetting(env: Env, key: string, value: string | null) {
     .run();
 }
 
-const DEFAULT_MISSIONS_WEBHOOK =
-  "https://discord.com/api/webhooks/1578456942064566392/KDs5QNX2pjo9VZYbASegY5HzY2crJAJioGRhWRO4dI_J_PWJ2q-onOndYcrAL3qFFm12";
 const DEFAULT_MISSIONS_PING = "<@&1552483145524187217>";
 
 interface AnnouncementChannelConfig {
   id: "citoyen" | "nebuleuse" | "rituel";
   label: string;
   settingKey: string;
-  defaultWebhook: string;
   pingRole: string;
   authorLine: string;
   emoji: string;
@@ -1616,8 +1619,6 @@ const ANNOUNCEMENT_CHANNELS: Record<string, AnnouncementChannelConfig> = {
     id: "citoyen",
     label: "Annonce Citoyen",
     settingKey: "discord_webhook_announcements",
-    defaultWebhook:
-      "https://discord.com/api/webhooks/1578467664496431206/y7jfU2y6xtmATCSqXXhzTpPCaEFFZNxmJXnjZ08HkiKWOtR8oQ8d_9lTg4kvsMblPLZT",
     pingRole: "<@&1552483145524187217>", // @Skyborn
     authorLine: "✦ SKYLIS · ANNONCE CITOYEN",
     emoji: "📢",
@@ -1627,8 +1628,6 @@ const ANNOUNCEMENT_CHANNELS: Record<string, AnnouncementChannelConfig> = {
     id: "nebuleuse",
     label: "Annonce Nébuleuse",
     settingKey: "discord_webhook_announcements_nebuleuse",
-    defaultWebhook:
-      "https://discord.com/api/webhooks/1578470015110480022/YPuYYX7bASdJO8gE1xlC9U51eWQxiBVHM6IDd4WmHN-pJfbPaw17TR7Ua4N2DUzMdR-S",
     pingRole: "<@&1552484323901308978>", // @Nébuleuse
     authorLine: "✦ SKYLIS · MILICE DES NÉBULEUSES",
     emoji: "🛡️",
@@ -1638,8 +1637,6 @@ const ANNOUNCEMENT_CHANNELS: Record<string, AnnouncementChannelConfig> = {
     id: "rituel",
     label: "Annonce Rituel",
     settingKey: "discord_webhook_announcements_rituel",
-    defaultWebhook:
-      "https://discord.com/api/webhooks/1578470307998474301/UMMz-_AQ-Mb4mi73SsqAwIKOQYN-kg5ls4WEVHH3JPYGWGmuYIgex0GrRVDRIcESY51Y",
     pingRole: "<@&1552483145524187217>", // @Skyborn
     authorLine: "✦ SKYLIS · RITUEL DE LA NATION",
     emoji: "✨",
@@ -1659,9 +1656,7 @@ async function sendFreeMissionDiscordWebhook(
   },
   originUrl: string,
 ): Promise<boolean> {
-  const webhookUrl =
-    (await getSetting(env, "discord_webhook_missions")) ||
-    DEFAULT_MISSIONS_WEBHOOK;
+  const webhookUrl = await getSetting(env, "discord_webhook_missions");
   if (!webhookUrl) return false;
   const storedPing = await getSetting(env, "discord_webhook_missions_ping");
   const ping = storedPing !== null ? storedPing : DEFAULT_MISSIONS_PING;
@@ -4205,62 +4200,55 @@ async function handleAdmin(
   // --- Discord Webhooks ---
   if (parts[2] === "discord") {
     if (!parts[3] && request.method === "GET") {
-      const [storedUrl, ping, annUrl] = await Promise.all([
+      const [url, ping, annUrl, nebUrl, ritUrl] = await Promise.all([
         getSetting(env, "discord_webhook_missions"),
         getSetting(env, "discord_webhook_missions_ping"),
         getSetting(env, "discord_webhook_announcements"),
+        getSetting(env, "discord_webhook_announcements_nebuleuse"),
+        getSetting(env, "discord_webhook_announcements_rituel"),
       ]);
-      const url = storedUrl || DEFAULT_MISSIONS_WEBHOOK;
-      const effectiveAnnUrl = annUrl || ANNOUNCEMENT_CHANNELS.citoyen.defaultWebhook;
       return json({
         missions_configured: Boolean(url),
         missions_hint: url ? `…${url.slice(-10)}` : null,
         missions_ping: ping !== null ? ping : DEFAULT_MISSIONS_PING,
-        announcements_configured: Boolean(effectiveAnnUrl),
-        announcements_hint: effectiveAnnUrl
-          ? `…${effectiveAnnUrl.slice(-10)}`
-          : null,
+        announcements_configured: Boolean(annUrl),
+        announcements_hint: annUrl ? `…${annUrl.slice(-10)}` : null,
+        nebuleuse_configured: Boolean(nebUrl),
+        nebuleuse_hint: nebUrl ? `…${nebUrl.slice(-10)}` : null,
+        rituel_configured: Boolean(ritUrl),
+        rituel_hint: ritUrl ? `…${ritUrl.slice(-10)}` : null,
       });
     }
 
     if (!parts[3] && request.method === "PUT") {
       const body = await readJsonBody(request);
-      if (body.missions_webhook_url !== undefined) {
-        const raw = str(body.missions_webhook_url);
-        if (
-          raw &&
-          !raw.startsWith("https://discord.com/api/webhooks/") &&
-          !raw.startsWith("https://discordapp.com/api/webhooks/")
-        ) {
-          return json(
-            {
-              error:
-                "URL invalide — elle doit commencer par https://discord.com/api/webhooks/",
-            },
-            400,
-          );
+      const webhookPairs: Array<[string, string]> = [
+        ["missions_webhook_url", "discord_webhook_missions"],
+        ["announcements_webhook_url", "discord_webhook_announcements"],
+        ["nebuleuse_webhook_url", "discord_webhook_announcements_nebuleuse"],
+        ["rituel_webhook_url", "discord_webhook_announcements_rituel"],
+      ];
+      for (const [field, settingKey] of webhookPairs) {
+        if (body[field] !== undefined) {
+          const raw = str(body[field]);
+          if (
+            raw &&
+            !raw.startsWith("https://discord.com/api/webhooks/") &&
+            !raw.startsWith("https://discordapp.com/api/webhooks/")
+          ) {
+            return json(
+              {
+                error:
+                  "URL invalide — elle doit commencer par https://discord.com/api/webhooks/",
+              },
+              400,
+            );
+          }
+          await setSetting(env, settingKey, raw);
         }
-        await setSetting(env, "discord_webhook_missions", raw);
       }
       if (body.missions_ping !== undefined) {
         await setSetting(env, "discord_webhook_missions_ping", str(body.missions_ping));
-      }
-      if (body.announcements_webhook_url !== undefined) {
-        const raw = str(body.announcements_webhook_url);
-        if (
-          raw &&
-          !raw.startsWith("https://discord.com/api/webhooks/") &&
-          !raw.startsWith("https://discordapp.com/api/webhooks/")
-        ) {
-          return json(
-            {
-              error:
-                "URL invalide — elle doit commencer par https://discord.com/api/webhooks/",
-            },
-            400,
-          );
-        }
-        await setSetting(env, "discord_webhook_announcements", raw);
       }
       return json({ ok: true });
     }
@@ -4268,14 +4256,20 @@ async function handleAdmin(
     if (parts[3] === "test" && request.method === "POST") {
       const body = await readJsonBody(request);
       const target = str(body.target) ?? "missions";
-      if (target === "announcements") {
+      const annMap: Record<string, "citoyen" | "nebuleuse" | "rituel"> = {
+        announcements: "citoyen",
+        nebuleuse: "nebuleuse",
+        rituel: "rituel",
+      };
+      if (target in annMap) {
+        const channel = annMap[target];
+        const chLabel = ANNOUNCEMENT_CHANNELS[channel].label;
         const res = await sendAnnouncementDiscordWebhook(
           env,
           {
-            channel: "citoyen",
-            title: "Test du salon Annonce Citoyen",
-            content:
-              "Le salon Annonce Citoyen est bien relié au Portail des Skyborns !",
+            channel,
+            title: `Test du salon ${chLabel}`,
+            content: `Le salon ${chLabel} est bien relié au Portail des Skyborns !`,
             color: "gold",
             pingRole: false,
             authorName: guard.user.username,

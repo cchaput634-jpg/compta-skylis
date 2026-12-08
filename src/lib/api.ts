@@ -665,6 +665,8 @@ export async function saveDiscordSettings(payload: {
   missions_webhook_url?: string;
   missions_ping?: string;
   announcements_webhook_url?: string;
+  nebuleuse_webhook_url?: string;
+  rituel_webhook_url?: string;
 }): Promise<{ ok: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ ok: boolean }>("/api/admin/discord", {
     method: "PUT",
@@ -675,7 +677,7 @@ export async function saveDiscordSettings(payload: {
 }
 
 export async function testDiscordWebhook(
-  target: "missions" | "announcements" = "missions",
+  target: "missions" | "announcements" | "nebuleuse" | "rituel" = "missions",
 ): Promise<{ ok: boolean } | { error: string }> {
   const res = await apiJsonOrError<{ ok: boolean }>("/api/admin/discord/test", {
     method: "POST",

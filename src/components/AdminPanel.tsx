@@ -504,16 +504,50 @@ function UsersTab({ currentUserId }: { currentUserId: string }) {
 
 /* ====================== DISCORD WEBHOOKS ====================== */
 
+type DiscordTarget = "missions" | "announcements" | "nebuleuse" | "rituel";
+
+const ANNOUNCEMENT_WEBHOOK_CARDS: Array<{
+  target: "announcements" | "nebuleuse" | "rituel";
+  title: string;
+  field: "announcements_webhook_url" | "nebuleuse_webhook_url" | "rituel_webhook_url";
+  configuredKey: "announcements_configured" | "nebuleuse_configured" | "rituel_configured";
+  hintKey: "announcements_hint" | "nebuleuse_hint" | "rituel_hint";
+}> = [
+  {
+    target: "announcements",
+    title: "Canal : Annonce Citoyen",
+    field: "announcements_webhook_url",
+    configuredKey: "announcements_configured",
+    hintKey: "announcements_hint",
+  },
+  {
+    target: "nebuleuse",
+    title: "Canal : Annonce Nébuleuse",
+    field: "nebuleuse_webhook_url",
+    configuredKey: "nebuleuse_configured",
+    hintKey: "nebuleuse_hint",
+  },
+  {
+    target: "rituel",
+    title: "Canal : Annonce Rituel",
+    field: "rituel_webhook_url",
+    configuredKey: "rituel_configured",
+    hintKey: "rituel_hint",
+  },
+];
+
 function DiscordTab() {
   const [settings, setSettings] = useState<DiscordWebhookSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [ping, setPing] = useState("");
-  const [annWebhookUrl, setAnnWebhookUrl] = useState("");
+  const [annInputs, setAnnInputs] = useState<Record<string, string>>({
+    announcements: "",
+    nebuleuse: "",
+    rituel: "",
+  });
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState<"missions" | "announcements" | null>(
-    null,
-  );
+  const [testing, setTesting] = useState<DiscordTarget | null>(null);
   const [feedback, setFeedback] = useState<{
     tone: "ok" | "err";
     text: string;
@@ -552,41 +586,45 @@ function DiscordTab() {
     await refresh();
   }
 
-  async function handleSaveAnnouncements(e: React.FormEvent) {
+  async function handleSaveChannel(
+    e: React.FormEvent,
+    card: (typeof ANNOUNCEMENT_WEBHOOK_CARDS)[number],
+  ) {
     e.preventDefault();
-    if (!annWebhookUrl.trim()) {
-      setFeedback({ tone: "err", text: "Colle l'URL du webhook Annonce Citoyen." });
+    const val = (annInputs[card.target] ?? "").trim();
+    if (!val) {
+      setFeedback({ tone: "err", text: `Colle l'URL du webhook (${card.title}).` });
       return;
     }
     setSaving(true);
     setFeedback(null);
-    const res = await saveDiscordSettings({
-      announcements_webhook_url: annWebhookUrl.trim(),
-    });
+    const res = await saveDiscordSettings({ [card.field]: val });
     setSaving(false);
     if ("error" in res) {
       setFeedback({ tone: "err", text: res.error });
       return;
     }
-    setAnnWebhookUrl("");
-    setFeedback({ tone: "ok", text: "Salon Annonce Citoyen enregistré !" });
+    setAnnInputs((prev) => ({ ...prev, [card.target]: "" }));
+    setFeedback({ tone: "ok", text: `${card.title} enregistré !` });
     await refresh();
   }
 
-  async function handleClear(target: "missions" | "announcements") {
+  async function handleClear(target: DiscordTarget) {
     setSaving(true);
     setFeedback(null);
-    await saveDiscordSettings(
-      target === "missions"
-        ? { missions_webhook_url: "" }
-        : { announcements_webhook_url: "" },
-    );
+    const fieldMap: Record<DiscordTarget, string> = {
+      missions: "missions_webhook_url",
+      announcements: "announcements_webhook_url",
+      nebuleuse: "nebuleuse_webhook_url",
+      rituel: "rituel_webhook_url",
+    };
+    await saveDiscordSettings({ [fieldMap[target]]: "" });
     setSaving(false);
     setFeedback({ tone: "ok", text: "Webhook supprimé." });
     await refresh();
   }
 
-  async function handleTest(target: "missions" | "announcements") {
+  async function handleTest(target: DiscordTarget) {
     setTesting(target);
     setFeedback(null);
     const res = await testDiscordWebhook(target);
@@ -595,12 +633,15 @@ function DiscordTab() {
       setFeedback({ tone: "err", text: res.error });
       return;
     }
+    const labelMap: Record<DiscordTarget, string> = {
+      missions: "le salon Missions",
+      announcements: "Annonce Citoyen",
+      nebuleuse: "Annonce Nébuleuse",
+      rituel: "Annonce Rituel",
+    };
     setFeedback({
       tone: "ok",
-      text:
-        target === "announcements"
-          ? "Message de test envoyé dans Annonce Citoyen !"
-          : "Message de test envoyé dans le salon Missions !",
+      text: `Message de test envoyé dans ${labelMap[target]} !`,
     });
   }
 
@@ -610,6 +651,10 @@ function DiscordTab() {
 
   return (
     <div className="space-y-5 max-w-2xl">
+      <div className="text-xs text-ink-soft bg-sky-50/70 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 rounded-xl p-3">
+        Les URLs des webhooks sont stockées uniquement dans ta base privée Cloudflare D1 (jamais dans le code GitHub).
+      </div>
+
       {feedback && (
         <div
           className={`text-sm rounded-lg p-2.5 border ${
@@ -622,64 +667,79 @@ function DiscordTab() {
         </div>
       )}
 
-      {/* Salon Annonce Citoyen */}
-      <form onSubmit={handleSaveAnnouncements} className="card p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="font-display text-base text-gold-gradient tracking-wider">
-            Canal : Annonce Citoyen
-          </div>
-          {settings?.announcements_configured ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 border border-emerald-300 font-medium">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Connecté ({settings.announcements_hint})
-            </span>
-          ) : (
-            <span className="text-xs italic text-ink-soft">Non configuré</span>
-          )}
-        </div>
+      {/* Canaux d'annonces */}
+      {ANNOUNCEMENT_WEBHOOK_CARDS.map((card) => {
+        const configured = Boolean(settings?.[card.configuredKey]);
+        const hint = settings?.[card.hintKey] ?? null;
+        return (
+          <form
+            key={card.target}
+            onSubmit={(e) => handleSaveChannel(e, card)}
+            className="card p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="font-display text-base text-gold-gradient tracking-wider">
+                {card.title}
+              </div>
+              {configured ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 border border-emerald-300 font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Connecté ({hint})
+                </span>
+              ) : (
+                <span className="text-xs italic text-ink-soft">Non configuré</span>
+              )}
+            </div>
 
-        <div>
-          <label className="label">URL du Webhook Discord (Annonce Citoyen)</label>
-          <input
-            type="password"
-            className="input"
-            value={annWebhookUrl}
-            onChange={(e) => setAnnWebhookUrl(e.target.value)}
-            placeholder="https://discord.com/api/webhooks/…"
-          />
-        </div>
+            <div>
+              <label className="label">URL du Webhook Discord ({card.title})</label>
+              <input
+                type="password"
+                className="input"
+                value={annInputs[card.target] ?? ""}
+                onChange={(e) =>
+                  setAnnInputs((prev) => ({
+                    ...prev,
+                    [card.target]: e.target.value,
+                  }))
+                }
+                placeholder="https://discord.com/api/webhooks/…"
+              />
+            </div>
 
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            {settings?.announcements_configured && (
-              <>
-                <button
-                  type="button"
-                  disabled={testing !== null}
-                  onClick={() => handleTest("announcements")}
-                  className="btn-ghost text-xs"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>
-                    {testing === "announcements" ? "Envoi…" : "Tester le salon"}
-                  </span>
-                </button>
-                <InlineConfirmButton
-                  onConfirm={() => handleClear("announcements")}
-                  className="btn-danger text-xs"
-                  confirmText="Retirer ?"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Retirer</span>
-                </InlineConfirmButton>
-              </>
-            )}
-          </div>
-          <button type="submit" disabled={saving} className="btn-primary text-sm">
-            {saving ? "Enregistrement…" : "Enregistrer"}
-          </button>
-        </div>
-      </form>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                {configured && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={testing !== null}
+                      onClick={() => handleTest(card.target)}
+                      className="btn-ghost text-xs"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>
+                        {testing === card.target ? "Envoi…" : "Tester le salon"}
+                      </span>
+                    </button>
+                    <InlineConfirmButton
+                      onConfirm={() => handleClear(card.target)}
+                      className="btn-danger text-xs"
+                      confirmText="Retirer ?"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Retirer</span>
+                    </InlineConfirmButton>
+                  </>
+                )}
+              </div>
+              <button type="submit" disabled={saving} className="btn-primary text-sm">
+                {saving ? "Enregistrement…" : "Enregistrer"}
+              </button>
+            </div>
+          </form>
+        );
+      })}
 
       {/* Salon Missions Libres */}
       <form onSubmit={handleSaveMissions} className="card p-5 space-y-4">
