@@ -33,8 +33,11 @@ body{margin:0;background:var(--desk);color:var(--parch);font-family:var(--f-body
 .leaf{position:absolute;top:0;left:50%;width:50%;height:100%;transform-origin:left center;transform-style:preserve-3d;
   transition:transform .9s cubic-bezier(.45,.05,.25,1);cursor:pointer}
 .leaf.flipped{transform:rotateY(-180deg)}
-.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
-.back{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;transition:visibility 0s linear .38s}
+.front{transform:rotateY(0deg) translateZ(.5px);-webkit-transform:rotateY(0deg) translateZ(.5px);visibility:visible}
+.back{transform:rotateY(180deg) translateZ(.5px);-webkit-transform:rotateY(180deg) translateZ(.5px);visibility:hidden}
+.leaf.flipped .front{visibility:hidden}
+.leaf.flipped .back{visibility:visible}
 
 /* Parchemin */
 .paper{background:

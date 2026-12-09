@@ -33,8 +33,11 @@ body{margin:0;background:var(--desk);color:var(--parch);font-family:var(--f-body
 .leaf{position:absolute;top:0;left:50%;width:50%;height:100%;transform-origin:left center;transform-style:preserve-3d;
   transition:transform .9s cubic-bezier(.45,.05,.25,1);cursor:pointer}
 .leaf.flipped{transform:rotateY(-180deg)}
-.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden}
-.back{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;transition:visibility 0s linear .38s}
+.front{transform:rotateY(0deg) translateZ(.5px);-webkit-transform:rotateY(0deg) translateZ(.5px);visibility:visible}
+.back{transform:rotateY(180deg) translateZ(.5px);-webkit-transform:rotateY(180deg) translateZ(.5px);visibility:hidden}
+.leaf.flipped .front{visibility:hidden}
+.leaf.flipped .back{visibility:visible}
 
 /* Parchemin */
 .paper{background:
@@ -166,7 +169,7 @@ h4{margin:0;font-family:var(--f-hand);font-weight:normal;color:var(--ink-violet)
   background:var(--parch);color:var(--ink-violet);border:1.5px solid var(--ink-violet);font-family:var(--f-head);font-size:1em;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 figcaption{font-family:var(--f-hand);color:var(--ink);font-size:.95em;text-align:center;line-height:1.1;white-space:nowrap}
 .pg b{font-weight:normal;color:var(--ink-violet)}
-@media (prefers-reduced-motion:reduce){.leaf,.book{transition:none}}
+@media (prefers-reduced-motion:reduce){.leaf,.book,.face{transition:none}}
 </style>
 </head>
 <body>
@@ -222,7 +225,7 @@ h2{color:var(--ink-sky)}
 .toc a span:last-child{font-family:var(--f-head);font-size:.75em;color:var(--ink-soft)}
 .toc a:hover{color:var(--ink-sky)}
 .measure{position:absolute;left:-9999px;top:0;visibility:hidden}
-@media (prefers-reduced-motion:reduce){.leaf,.book{transition:none}}
+@media (prefers-reduced-motion:reduce){.leaf,.book,.face{transition:none}}
 </style>
 
 <div class="wrap">
@@ -574,10 +577,13 @@ function render(animate=true){
   if(!single) f=Math.min(f,N);
   leaves.forEach((lf,i)=>{
     const flipped=i<f;
-    if(flipped!==lf.classList.contains('flipped')){
-      lf.style.zIndex = 100;
-      clearTimeout(lf._t); lf._t=setTimeout(()=>{lf.style.zIndex = lf.classList.contains('flipped')? i+1 : N-i;}, animate?900:0);
-    } else lf.style.zIndex = flipped? i+1 : N-i;
+    clearTimeout(lf._t);
+    if(animate && flipped!==lf.classList.contains('flipped')){
+      lf.style.zIndex = flipped ? 100 + i : 100 + (N - i);
+      lf._t=setTimeout(()=>{lf.style.zIndex = lf.classList.contains('flipped')? i+1 : N-i;}, 900);
+    } else {
+      lf.style.zIndex = flipped? i+1 : N-i;
+    }
     lf.classList.toggle('flipped',flipped);
   });
   let x=0;
