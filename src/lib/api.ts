@@ -13,6 +13,7 @@ import type {
   DiscordWebhookSettings,
   Donation,
   Expense,
+  ExpensePreset,
   Gain,
   MeResponse,
   Mission,
@@ -620,6 +621,51 @@ export async function deleteExpense(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/expenses/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+export async function fetchExpensePresets(): Promise<ExpensePreset[]> {
+  return (await apiJson<ExpensePreset[]>("/api/expenses/presets")) ?? [];
+}
+
+export async function createExpensePreset(data: {
+  name: string;
+  unit_price: number;
+  category?: string;
+  description?: string;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/expenses/presets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateExpensePreset(
+  id: string,
+  patch: {
+    name?: string;
+    unit_price?: number;
+    category?: string | null;
+    description?: string | null;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/expenses/presets/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteExpensePreset(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(
+    `/api/expenses/presets/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
 }
 
 /* ===== Bibliothèque : verrous des livres ===== */
