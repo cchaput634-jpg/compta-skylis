@@ -234,16 +234,6 @@ export interface Expense {
   created_at: number;
 }
 
-export interface ExpensePreset {
-  id: string;
-  name: string;
-  category: string | null;
-  unit_price: number;
-  description: string | null;
-  created_by: string;
-  created_at: number;
-}
-
 export interface Gain {
   id: string;
   label: string;

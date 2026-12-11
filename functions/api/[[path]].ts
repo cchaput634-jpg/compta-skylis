@@ -3319,97 +3319,6 @@ async function handleExpenses(
   env: Env,
   parts: string[],
 ): Promise<Response> {
-  // --- Presets de dépenses (/api/expenses/presets) ---
-  if (parts[2] === "presets") {
-    if (!parts[3] && request.method === "GET") {
-      const guard = await requirePermissionAny(env, request, [
-        "expenses.view",
-        "expenses.edit",
-      ]);
-      if (guard instanceof Response) return guard;
-      const rows = await env.DB.prepare(
-        `SELECT id, name, category, unit_price, description, created_by, created_at
-           FROM expense_presets
-          ORDER BY name COLLATE NOCASE`,
-      ).all();
-      return json(rows.results ?? []);
-    }
-
-    if (!parts[3] && request.method === "POST") {
-      const guard = await requirePermission(env, request, "expenses.edit");
-      if (guard instanceof Response) return guard;
-      const body = await readJsonBody(request);
-      const name = str(body.name);
-      if (!name) return json({ error: "Nom du preset manquant" }, 400);
-      const unitPrice = num(body.unit_price);
-      if (unitPrice === null || unitPrice <= 0) {
-        return json({ error: "Prix unitaire invalide" }, 400);
-      }
-      const id = crypto.randomUUID();
-      const now = Date.now();
-      await env.DB.prepare(
-        `INSERT INTO expense_presets
-           (id, name, category, unit_price, description, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(
-          id,
-          name,
-          str(body.category),
-          unitPrice,
-          str(body.description),
-          guard.user.discord_id,
-          now,
-        )
-        .run();
-      await logAction(
-        env,
-        guard.user,
-        "economy",
-        `Preset dépense créé (${unitPrice} C)`,
-        name,
-      );
-      return json({ id });
-    }
-
-    if (parts[3] && request.method === "PATCH") {
-      const guard = await requirePermission(env, request, "expenses.edit");
-      if (guard instanceof Response) return guard;
-      const pid = decodeURIComponent(parts[3]);
-      const body = await readJsonBody(request);
-      const unitPrice = num(body.unit_price);
-      await env.DB.prepare(
-        `UPDATE expense_presets
-            SET name        = COALESCE(?, name),
-                category    = ?,
-                unit_price  = COALESCE(?, unit_price),
-                description = ?
-          WHERE id = ?`,
-      )
-        .bind(
-          str(body.name) || null,
-          str(body.category),
-          unitPrice !== null && unitPrice > 0 ? unitPrice : null,
-          str(body.description),
-          pid,
-        )
-        .run();
-      return json({ ok: true });
-    }
-
-    if (parts[3] && request.method === "DELETE") {
-      const guard = await requirePermission(env, request, "expenses.edit");
-      if (guard instanceof Response) return guard;
-      const pid = decodeURIComponent(parts[3]);
-      await env.DB.prepare("DELETE FROM expense_presets WHERE id = ?")
-        .bind(pid)
-        .run();
-      return json({ ok: true });
-    }
-
-    return json({ error: "Route inconnue" }, 404);
-  }
-
   // GET /api/expenses
   if (!parts[2] && request.method === "GET") {
     const guard = await requirePermissionAny(env, request, [
@@ -4738,11 +4647,6 @@ async function ensureSchema(env: Env) {
        id TEXT PRIMARY KEY, label TEXT NOT NULL, category TEXT,
        amount INTEGER NOT NULL, occurred_at INTEGER NOT NULL,
        description TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL
-     )`,
-    `CREATE TABLE IF NOT EXISTS expense_presets (
-       id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT,
-       unit_price INTEGER NOT NULL, description TEXT,
-       created_by TEXT NOT NULL, created_at INTEGER NOT NULL
      )`,
     `CREATE TABLE IF NOT EXISTS gains (
        id TEXT PRIMARY KEY, label TEXT NOT NULL, category TEXT,
