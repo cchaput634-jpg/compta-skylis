@@ -3476,7 +3476,7 @@ function weekEndTimestamp(weekKey: string): number {
 async function computeLateTaxesByCitizen(
   env: Env,
   currentWeekKey: string,
-  citizens: Array<{ id: string; created_at: number }>,
+  citizens: Array<{ id: string; created_at: number; is_absent?: number | null }>,
   lateStartWeek?: string,
 ): Promise<Record<string, Array<{ week_key: string; amount: number }>>> {
   const minWeek = lateStartWeek ?? (await getOrInitTaxLateStartWeek(env));
@@ -3515,6 +3515,7 @@ async function computeLateTaxesByCitizen(
     for (const c of citizens) {
       const p = payMap.get(`${tw.week_key}:${c.id}`);
       if (!p && c.created_at > endTs) continue;
+      if (!p && (c.is_absent ?? 0) === 1) continue;
       if (!p || p.status === "unpaid") {
         const owed = p && p.amount > 0 ? p.amount : tw.default_amount;
         (result[c.id] ??= []).push({ week_key: tw.week_key, amount: owed });
@@ -3608,7 +3609,9 @@ async function handleTaxes(
       const status =
         p && VALID_TAX_STATUSES.has(p.status)
           ? (p.status as "unpaid" | "paid" | "exempt")
-          : "unpaid";
+          : c.is_absent === 1
+            ? "exempt"
+            : "unpaid";
       const amount =
         status === "exempt"
           ? 0
@@ -4029,8 +4032,8 @@ async function handleSummary(
   let lateTaxCitizens = 0;
   if (canViewTax) {
     const allCitizens = await env.DB.prepare(
-      "SELECT id, created_at FROM citizens",
-    ).all<{ id: string; created_at: number }>();
+      "SELECT id, created_at, is_absent FROM citizens",
+    ).all<{ id: string; created_at: number; is_absent: number | null }>();
     const lateMap = await computeLateTaxesByCitizen(
       env,
       getCurrentWeekKey(),
