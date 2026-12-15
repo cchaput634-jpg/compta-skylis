@@ -23,6 +23,12 @@ export const PERMISSION_LABELS: Record<string, string> = {
   "reports.create": "Rédiger un rapport (et éditer les siens)",
   "reports.manage": "Gérer / classer / supprimer tous les rapports",
   "reports.confidential": "Voir & rédiger les rapports confidentiels",
+  "research.view": "Voir les rapports de Recherche",
+  "research.create": "Rédiger un rapport de Recherche (et éditer les siens)",
+  "research.manage": "Gérer / classer / supprimer tous les rapports de Recherche",
+  "intel.create": "Rédiger un rapport de Renseignement sous pseudonyme (ne voir que les siens)",
+  "intel.view_all": "Lire tous les rapports de Renseignement (Lumio / Seraph)",
+  "intel.manage": "Gérer / classer / supprimer tous les rapports de Renseignement",
   "notes.nation.edit": "Créer / modifier les notes de la Nation",
   "notes.council.view": "Voir les notes du Haut Conseil",
   "notes.council.edit": "Créer / modifier les notes du Haut Conseil",
@@ -72,6 +78,22 @@ export const PERMISSION_GROUPS: Array<{
       { key: "reports.create" },
       { key: "reports.manage" },
       { key: "reports.confidential" },
+    ],
+  },
+  {
+    title: "Recherche",
+    perms: [
+      { key: "research.view" },
+      { key: "research.create" },
+      { key: "research.manage" },
+    ],
+  },
+  {
+    title: "Renseignement",
+    perms: [
+      { key: "intel.create" },
+      { key: "intel.view_all" },
+      { key: "intel.manage" },
     ],
   },
   {

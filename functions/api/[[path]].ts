@@ -78,6 +78,8 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "pending-users") return handlePendingUsers(request, env, parts);
   if (section === "missions") return handleMissions(request, env, parts);
   if (section === "reports") return handleReports(request, env, parts);
+  if (section === "research") return handleResearch(request, env, parts);
+  if (section === "intel") return handleIntel(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
   if (section === "announcements") return handleAnnouncements(request, env, parts);
   if (section === "books") return handleBooks(request, env, parts);
@@ -2761,6 +2763,455 @@ async function handleReports(
 }
 
 /* =========================================================
+   RECHERCHE (Rapports du groupe de recherche)
+   ========================================================= */
+
+const VALID_RESEARCH_CATEGORIES = new Set(["decouverte", "experience", "analyse"]);
+
+async function handleResearch(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/research
+  if (!parts[2] && request.method === "GET") {
+    const guard = await requirePermissionAny(env, request, [
+      "research.view",
+      "research.create",
+      "research.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const rows = await env.DB.prepare(
+      `SELECT r.id, r.category, r.status, r.title, r.subject,
+              r.occurred_at, r.content, r.author_id,
+              COALESCE(author.name, r.author_name) AS author_name,
+              r.created_at, r.updated_at
+         FROM research_reports r
+         LEFT JOIN citizens author ON author.discord_id = r.author_id
+        ORDER BY
+          CASE r.status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 ELSE 2 END,
+          r.occurred_at DESC,
+          r.created_at DESC`,
+    ).all();
+    return json(rows.results ?? []);
+  }
+
+  // POST /api/research
+  if (!parts[2] && request.method === "POST") {
+    const guard = await requirePermissionAny(env, request, [
+      "research.create",
+      "research.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const body = await readJsonBody(request);
+    const title = str(body.title);
+    const content = str(body.content);
+    if (!title) return json({ error: "Titre du rapport manquant" }, 400);
+    if (!content) return json({ error: "Contenu du rapport manquant" }, 400);
+
+    const catRaw = str(body.category) ?? "decouverte";
+    const category = VALID_RESEARCH_CATEGORIES.has(catRaw) ? catRaw : "decouverte";
+    const subject = str(body.subject);
+    const occurredAt = num(body.occurred_at) ?? Date.now();
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO research_reports
+         (id, category, status, title, subject, occurred_at, content, author_id, author_name, created_at, updated_at)
+       VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        category,
+        title,
+        subject,
+        occurredAt,
+        content,
+        guard.user.discord_id,
+        guard.user.username,
+        now,
+        now,
+      )
+      .run();
+
+    await logAction(env, guard.user, "research", "Rapport de recherche créé", title);
+    return json({ id });
+  }
+
+  // PATCH /api/research/:id
+  if (parts[2] && request.method === "PATCH") {
+    const guard = await requirePermissionAny(env, request, [
+      "research.create",
+      "research.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      `SELECT id, category, status, title, subject, occurred_at, content, author_id
+         FROM research_reports WHERE id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        category: string;
+        status: string;
+        title: string;
+        subject: string | null;
+        occurred_at: number;
+        content: string;
+        author_id: string;
+      }>();
+    if (!existing) return json({ error: "Rapport de recherche inconnu" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("research.manage");
+    const isAuthor = existing.author_id === guard.user.discord_id;
+    if (!canManage && !isAuthor) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    const body = await readJsonBody(request);
+    const catRaw = str(body.category);
+    const nextCategory =
+      catRaw && VALID_RESEARCH_CATEGORIES.has(catRaw) ? catRaw : existing.category;
+    const stRaw = str(body.status);
+    const nextStatus =
+      stRaw && VALID_REPORT_STATUSES.has(stRaw) && canManage
+        ? stRaw
+        : existing.status;
+    const nextTitle = str(body.title) ?? existing.title;
+    const nextSubject =
+      body.subject !== undefined ? str(body.subject) : existing.subject;
+    const nextOccurred =
+      body.occurred_at !== undefined
+        ? (num(body.occurred_at) ?? existing.occurred_at)
+        : existing.occurred_at;
+    const nextContent =
+      body.content !== undefined
+        ? (str(body.content) ?? existing.content)
+        : existing.content;
+
+    await env.DB.prepare(
+      `UPDATE research_reports
+          SET category    = ?,
+              status      = ?,
+              title       = ?,
+              subject     = ?,
+              occurred_at = ?,
+              content     = ?,
+              updated_at  = ?
+        WHERE id = ?`,
+    )
+      .bind(
+        nextCategory,
+        nextStatus,
+        nextTitle,
+        nextSubject,
+        nextOccurred,
+        nextContent,
+        Date.now(),
+        id,
+      )
+      .run();
+
+    return json({ ok: true });
+  }
+
+  // DELETE /api/research/:id
+  if (parts[2] && request.method === "DELETE") {
+    const guard = await requirePermissionAny(env, request, [
+      "research.create",
+      "research.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      "SELECT id, author_id FROM research_reports WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; author_id: string }>();
+    if (!existing) return json({ error: "Rapport de recherche inconnu" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("research.manage");
+    const isAuthor = existing.author_id === guard.user.discord_id;
+    if (!canManage && !isAuthor) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    await env.DB.prepare("DELETE FROM research_reports WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
+   RENSEIGNEMENT (Rapports sous pseudonyme, lecture restreinte)
+   ========================================================= */
+
+const VALID_INTEL_CATEGORIES = new Set(["observation", "infiltration", "alerte"]);
+
+async function handleIntel(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/intel
+  if (!parts[2] && request.method === "GET") {
+    const guard = await requirePermissionAny(env, request, [
+      "intel.create",
+      "intel.view_all",
+      "intel.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const canViewAll =
+      guard.isSuper ||
+      guard.permissions.has("intel.view_all") ||
+      guard.permissions.has("intel.manage");
+
+    const rows = canViewAll
+      ? await env.DB.prepare(
+          `SELECT id, category, severity, status, title, location,
+                  occurred_at, content, pseudonym, author_id,
+                  created_at, updated_at
+             FROM intel_reports
+            ORDER BY
+              CASE status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 ELSE 2 END,
+              occurred_at DESC,
+              created_at DESC`,
+        ).all<{
+          id: string;
+          category: string;
+          severity: string;
+          status: string;
+          title: string;
+          location: string | null;
+          occurred_at: number;
+          content: string;
+          pseudonym: string;
+          author_id: string;
+          created_at: number;
+          updated_at: number;
+        }>()
+      : await env.DB.prepare(
+          `SELECT id, category, severity, status, title, location,
+                  occurred_at, content, pseudonym, author_id,
+                  created_at, updated_at
+             FROM intel_reports
+            WHERE author_id = ?
+            ORDER BY
+              CASE status WHEN 'open' THEN 0 WHEN 'reviewed' THEN 1 ELSE 2 END,
+              occurred_at DESC,
+              created_at DESC`,
+        )
+          .bind(guard.user.discord_id)
+          .all<{
+            id: string;
+            category: string;
+            severity: string;
+            status: string;
+            title: string;
+            location: string | null;
+            occurred_at: number;
+            content: string;
+            pseudonym: string;
+            author_id: string;
+            created_at: number;
+            updated_at: number;
+          }>();
+
+    // Ne jamais exposer author_id (anonymat des agents garanti)
+    return json(
+      (rows.results ?? []).map((r) => ({
+        id: r.id,
+        category: r.category,
+        severity: r.severity,
+        status: r.status,
+        title: r.title,
+        location: r.location,
+        occurred_at: r.occurred_at,
+        content: r.content,
+        pseudonym: r.pseudonym,
+        is_mine: r.author_id === guard.user.discord_id,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+      })),
+    );
+  }
+
+  // POST /api/intel
+  if (!parts[2] && request.method === "POST") {
+    const guard = await requirePermissionAny(env, request, [
+      "intel.create",
+      "intel.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const body = await readJsonBody(request);
+    const title = str(body.title);
+    const content = str(body.content);
+    const pseudonym = str(body.pseudonym);
+    if (!title) return json({ error: "Titre du rapport manquant" }, 400);
+    if (!content) return json({ error: "Contenu du rapport manquant" }, 400);
+    if (!pseudonym) return json({ error: "Pseudonyme / nom de code requis" }, 400);
+
+    const catRaw = str(body.category) ?? "observation";
+    const category = VALID_INTEL_CATEGORIES.has(catRaw) ? catRaw : "observation";
+    const sevRaw = str(body.severity) ?? "normal";
+    const severity = VALID_REPORT_SEVERITIES.has(sevRaw) ? sevRaw : "normal";
+    const location = str(body.location);
+    const occurredAt = num(body.occurred_at) ?? Date.now();
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO intel_reports
+         (id, category, severity, status, title, location, occurred_at, content, pseudonym, author_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        category,
+        severity,
+        title,
+        location,
+        occurredAt,
+        content,
+        pseudonym,
+        guard.user.discord_id,
+        now,
+        now,
+      )
+      .run();
+
+    // Pas de log nominatif dans audit_logs pour préserver l'anonymat des agents
+    return json({ id });
+  }
+
+  // PATCH /api/intel/:id
+  if (parts[2] && request.method === "PATCH") {
+    const guard = await requirePermissionAny(env, request, [
+      "intel.create",
+      "intel.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      `SELECT id, category, severity, status, title, location, occurred_at, content, pseudonym, author_id
+         FROM intel_reports WHERE id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        category: string;
+        severity: string;
+        status: string;
+        title: string;
+        location: string | null;
+        occurred_at: number;
+        content: string;
+        pseudonym: string;
+        author_id: string;
+      }>();
+    if (!existing) return json({ error: "Rapport de renseignement inconnu" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("intel.manage");
+    const isAuthor = existing.author_id === guard.user.discord_id;
+    if (!canManage && !isAuthor) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    const body = await readJsonBody(request);
+    const catRaw = str(body.category);
+    const nextCategory =
+      catRaw && VALID_INTEL_CATEGORIES.has(catRaw) ? catRaw : existing.category;
+    const sevRaw = str(body.severity);
+    const nextSeverity =
+      sevRaw && VALID_REPORT_SEVERITIES.has(sevRaw) ? sevRaw : existing.severity;
+    const stRaw = str(body.status);
+    const nextStatus =
+      stRaw && VALID_REPORT_STATUSES.has(stRaw) && canManage
+        ? stRaw
+        : existing.status;
+    const nextTitle = str(body.title) ?? existing.title;
+    const nextLocation =
+      body.location !== undefined ? str(body.location) : existing.location;
+    const nextOccurred =
+      body.occurred_at !== undefined
+        ? (num(body.occurred_at) ?? existing.occurred_at)
+        : existing.occurred_at;
+    const nextContent =
+      body.content !== undefined
+        ? (str(body.content) ?? existing.content)
+        : existing.content;
+    const nextPseudonym = str(body.pseudonym) ?? existing.pseudonym;
+
+    await env.DB.prepare(
+      `UPDATE intel_reports
+          SET category    = ?,
+              severity    = ?,
+              status      = ?,
+              title       = ?,
+              location    = ?,
+              occurred_at = ?,
+              content     = ?,
+              pseudonym   = ?,
+              updated_at  = ?
+        WHERE id = ?`,
+    )
+      .bind(
+        nextCategory,
+        nextSeverity,
+        nextStatus,
+        nextTitle,
+        nextLocation,
+        nextOccurred,
+        nextContent,
+        nextPseudonym,
+        Date.now(),
+        id,
+      )
+      .run();
+
+    return json({ ok: true });
+  }
+
+  // DELETE /api/intel/:id
+  if (parts[2] && request.method === "DELETE") {
+    const guard = await requirePermissionAny(env, request, [
+      "intel.create",
+      "intel.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      "SELECT id, author_id FROM intel_reports WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ id: string; author_id: string }>();
+    if (!existing) return json({ error: "Rapport de renseignement inconnu" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("intel.manage");
+    const isAuthor = existing.author_id === guard.user.discord_id;
+    if (!canManage && !isAuthor) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    await env.DB.prepare("DELETE FROM intel_reports WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
    NOTES (Post-it Nation & Haut Conseil)
    ========================================================= */
 
@@ -4622,6 +5073,26 @@ async function ensureSchema(env: Env) {
        occurred_at INTEGER NOT NULL, content TEXT NOT NULL,
        mission_id TEXT, is_confidential INTEGER NOT NULL DEFAULT 0,
        author_id TEXT NOT NULL, author_name TEXT,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS research_reports (
+       id TEXT PRIMARY KEY,
+       category TEXT NOT NULL DEFAULT 'decouverte',
+       status TEXT NOT NULL DEFAULT 'open',
+       title TEXT NOT NULL, subject TEXT,
+       occurred_at INTEGER NOT NULL, content TEXT NOT NULL,
+       author_id TEXT NOT NULL, author_name TEXT,
+       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS intel_reports (
+       id TEXT PRIMARY KEY,
+       category TEXT NOT NULL DEFAULT 'observation',
+       severity TEXT NOT NULL DEFAULT 'normal',
+       status TEXT NOT NULL DEFAULT 'open',
+       title TEXT NOT NULL, location TEXT,
+       occurred_at INTEGER NOT NULL, content TEXT NOT NULL,
+       pseudonym TEXT NOT NULL,
+       author_id TEXT NOT NULL,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
      )`,
     `CREATE TABLE IF NOT EXISTS notes (

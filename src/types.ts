@@ -166,6 +166,39 @@ export interface ReportItem {
   updated_at: number;
 }
 
+export type ResearchCategory = "decouverte" | "experience" | "analyse";
+
+export interface ResearchReport {
+  id: string;
+  category: ResearchCategory;
+  status: ReportStatus;
+  title: string;
+  subject: string | null;
+  occurred_at: number;
+  content: string;
+  author_id: string;
+  author_name: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type IntelCategory = "observation" | "infiltration" | "alerte";
+
+export interface IntelReport {
+  id: string;
+  category: IntelCategory;
+  severity: ReportSeverity;
+  status: ReportStatus;
+  title: string;
+  location: string | null;
+  occurred_at: number;
+  content: string;
+  pseudonym: string;
+  is_mine: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
 export type NoteScope = "nation" | "council";
 export type NoteColor = "amber" | "sky" | "emerald" | "rose" | "purple" | "slate";
 
@@ -345,6 +378,12 @@ export type PermissionKey =
   | "reports.create"
   | "reports.manage"
   | "reports.confidential"
+  | "research.view"
+  | "research.create"
+  | "research.manage"
+  | "intel.create"
+  | "intel.view_all"
+  | "intel.manage"
   | "notes.nation.edit"
   | "notes.council.view"
   | "notes.council.edit"

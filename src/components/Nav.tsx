@@ -1,6 +1,8 @@
 import {
   BookOpen,
   Coins,
+  EyeOff,
+  FlaskConical,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -20,6 +22,8 @@ export type View =
   | "citizens"
   | "missions"
   | "reports"
+  | "research"
+  | "intel"
   | "notes"
   | "library"
   | "announcements"
@@ -32,6 +36,8 @@ interface Props {
   canManage: boolean;
   canSeeCitizens: boolean;
   canSeeReports: boolean;
+  canSeeResearch: boolean;
+  canSeeIntel: boolean;
   canSeeAnnouncements: boolean;
   canSeeEconomy: boolean;
   dark: boolean;
@@ -47,6 +53,8 @@ export function Nav({
   canManage,
   canSeeCitizens,
   canSeeReports,
+  canSeeResearch,
+  canSeeIntel,
   canSeeAnnouncements,
   canSeeEconomy,
   dark,
@@ -152,6 +160,22 @@ export function Nav({
               onClick={() => onView("reports")}
               icon={<ShieldAlert className="h-4 w-4" />}
               label="Rapports"
+            />
+          )}
+          {canSeeResearch && (
+            <TabBtn
+              active={view === "research"}
+              onClick={() => onView("research")}
+              icon={<FlaskConical className="h-4 w-4" />}
+              label="Recherche"
+            />
+          )}
+          {canSeeIntel && (
+            <TabBtn
+              active={view === "intel"}
+              onClick={() => onView("intel")}
+              icon={<EyeOff className="h-4 w-4" />}
+              label="Renseignement"
             />
           )}
           <TabBtn

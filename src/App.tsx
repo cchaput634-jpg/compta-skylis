@@ -21,6 +21,8 @@ import { Dashboard } from "@/components/Dashboard";
 import { CitizensPage } from "@/components/CitizensPage";
 import { MissionsPage } from "@/components/MissionsPage";
 import { ReportsPage } from "@/components/ReportsPage";
+import { ResearchPage } from "@/components/ResearchPage";
+import { IntelPage } from "@/components/IntelPage";
 import { NotesPage } from "@/components/NotesPage";
 import { LibraryPage } from "@/components/LibraryPage";
 import { AnnouncementsPage } from "@/components/AnnouncementsPage";
@@ -130,6 +132,14 @@ export function App() {
   const canSeeReports =
     can("reports.view") || canCreateReports || canManageReports;
   const canConfidentialReports = can("reports.confidential");
+  const canCreateResearch = can("research.create");
+  const canManageResearch = can("research.manage");
+  const canSeeResearch =
+    can("research.view") || canCreateResearch || canManageResearch;
+  const canCreateIntel = can("intel.create");
+  const canViewAllIntel = can("intel.view_all") || can("intel.manage");
+  const canManageIntel = can("intel.manage");
+  const canSeeIntel = canCreateIntel || canViewAllIntel;
   const canEditNationNotes = can("notes.nation.edit");
   const canEditCouncilNotes = can("notes.council.edit");
   const canViewCouncilNotes = can("notes.council.view") || canEditCouncilNotes;
@@ -160,6 +170,8 @@ export function App() {
   // Si la vue courante devient invisible après changement de rôle, bascule
   if (view === "citizens" && !canSeeCitizens) setView("dashboard");
   if (view === "reports" && !canSeeReports) setView("dashboard");
+  if (view === "research" && !canSeeResearch) setView("dashboard");
+  if (view === "intel" && !canSeeIntel) setView("dashboard");
   if (view === "announcements" && !canSendAnnouncements) setView("dashboard");
   if (view === "economy" && !canSeeEconomy) setView("dashboard");
 
@@ -172,6 +184,8 @@ export function App() {
         canManage={me.isSuper || can("manage_users")}
         canSeeCitizens={canSeeCitizens}
         canSeeReports={canSeeReports}
+        canSeeResearch={canSeeResearch}
+        canSeeIntel={canSeeIntel}
         canSeeAnnouncements={canSendAnnouncements}
         canSeeEconomy={canSeeEconomy}
         dark={dark}
@@ -220,6 +234,20 @@ export function App() {
             canCreate={canCreateReports}
             canManage={canManageReports}
             canConfidential={canConfidentialReports}
+          />
+        )}
+        {view === "research" && canSeeResearch && (
+          <ResearchPage
+            currentUserId={me.user.discord_id}
+            canCreate={canCreateResearch}
+            canManage={canManageResearch}
+          />
+        )}
+        {view === "intel" && canSeeIntel && (
+          <IntelPage
+            canCreate={canCreateIntel}
+            canViewAll={canViewAllIntel}
+            canManage={canManageIntel}
           />
         )}
         {view === "notes" && (

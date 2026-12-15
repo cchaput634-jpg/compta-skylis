@@ -14,6 +14,8 @@ import type {
   Donation,
   Expense,
   Gain,
+  IntelCategory,
+  IntelReport,
   MeResponse,
   Mission,
   MissionStatus,
@@ -26,6 +28,8 @@ import type {
   ReportItem,
   ReportSeverity,
   ReportStatus,
+  ResearchCategory,
+  ResearchReport,
   Role,
   Summary,
   TaxStatus,
@@ -485,6 +489,108 @@ export async function updateReport(
 
 export async function deleteReport(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/reports/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/* ===== Recherche ===== */
+
+export async function fetchResearchReports(): Promise<ResearchReport[]> {
+  return (await apiJson<ResearchReport[]>("/api/research")) ?? [];
+}
+
+export async function createResearchReport(data: {
+  category: ResearchCategory;
+  title: string;
+  subject?: string;
+  occurred_at?: number;
+  content: string;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/research", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateResearchReport(
+  id: string,
+  patch: {
+    category?: ResearchCategory;
+    status?: ReportStatus;
+    title?: string;
+    subject?: string | null;
+    occurred_at?: number;
+    content?: string;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/research/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteResearchReport(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/research/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/* ===== Renseignement ===== */
+
+export async function fetchIntelReports(): Promise<IntelReport[]> {
+  return (await apiJson<IntelReport[]>("/api/intel")) ?? [];
+}
+
+export async function createIntelReport(data: {
+  category: IntelCategory;
+  severity: ReportSeverity;
+  title: string;
+  location?: string;
+  occurred_at?: number;
+  content: string;
+  pseudonym: string;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/intel", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function updateIntelReport(
+  id: string,
+  patch: {
+    category?: IntelCategory;
+    severity?: ReportSeverity;
+    status?: ReportStatus;
+    title?: string;
+    location?: string | null;
+    occurred_at?: number;
+    content?: string;
+    pseudonym?: string;
+  },
+): Promise<{ ok: boolean } | { error: string }> {
+  const res = await apiJsonOrError<{ ok: boolean }>(
+    `/api/intel/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteIntelReport(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/intel/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }
