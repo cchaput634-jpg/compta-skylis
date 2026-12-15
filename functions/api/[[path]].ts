@@ -689,25 +689,86 @@ function normalizeRankId(ranks: RankRow[], v: unknown): string {
   return ranks[0]?.id ?? "citoyen";
 }
 
+/** Rôles secrets (ex: Renseignement) : uniquement visibles par Lumio/Seraph (intel.view_all / intel.manage / Super Admin). */
+async function getHiddenIntelRoleIds(
+  env: Env,
+): Promise<{ ids: Set<string>; namesLower: Set<string> }> {
+  const rows = await env.DB.prepare(
+    `SELECT r.id, r.name
+       FROM roles r
+      WHERE r.is_super = 0
+        AND (
+          (EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role_id = r.id AND rp.permission = 'intel.create')
+           AND NOT EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role_id = r.id AND rp.permission IN ('intel.view_all', 'intel.manage')))
+          OR LOWER(r.name) LIKE '%renseignement%'
+        )`,
+  ).all<{ id: string; name: string }>();
+  const ids = new Set<string>();
+  const namesLower = new Set<string>();
+  for (const r of rows.results ?? []) {
+    ids.add(r.id);
+    namesLower.add(r.name.trim().toLowerCase());
+  }
+  return { ids, namesLower };
+}
+
+function canSeeHiddenIntelRoles(
+  isSuper: boolean,
+  permissions: Set<string>,
+): boolean {
+  return (
+    isSuper ||
+    permissions.has("intel.view_all") ||
+    permissions.has("intel.manage")
+  );
+}
+
+function stripHiddenRoleNames(
+  joined: string | null,
+  hiddenNamesLower: Set<string>,
+): string | null {
+  if (!joined || hiddenNamesLower.size === 0) return joined;
+  const kept = joined
+    .split(" · ")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && !hiddenNamesLower.has(s.toLowerCase()));
+  return kept.length > 0 ? kept.join(" · ") : null;
+}
+
 /** Met à jour les rôles non-Super-Admin d'un utilisateur Discord (source unique avec Admin). */
 async function syncNonSuperUserRoles(
   env: Env,
   userId: string,
   rawRoleIds: unknown[],
+  canSeeHidden = true,
 ): Promise<void> {
-  const validRoles = await env.DB.prepare(
-    "SELECT id FROM roles WHERE is_super = 0",
-  ).all<{ id: string }>();
-  const allowedIds = new Set((validRoles.results ?? []).map((r) => r.id));
+  const [validRoles, hidden] = await Promise.all([
+    env.DB.prepare("SELECT id FROM roles WHERE is_super = 0").all<{ id: string }>(),
+    canSeeHidden
+      ? Promise.resolve({ ids: new Set<string>(), namesLower: new Set<string>() })
+      : getHiddenIntelRoleIds(env),
+  ]);
+  const allowedIds = new Set(
+    (validRoles.results ?? [])
+      .map((r) => r.id)
+      .filter((id) => !hidden.ids.has(id)),
+  );
 
-  // Supprime uniquement les rôles non-super de cet utilisateur (préserve Super Admin)
-  await env.DB.prepare(
-    `DELETE FROM user_roles
-      WHERE user_id = ?
-        AND role_id IN (SELECT id FROM roles WHERE is_super = 0)`,
+  // Supprime uniquement les rôles non-super visibles par l'éditeur (préserve Super Admin & rôles cachés)
+  const existing = await env.DB.prepare(
+    "SELECT role_id FROM user_roles WHERE user_id = ?",
   )
     .bind(userId)
-    .run();
+    .all<{ role_id: string }>();
+  for (const row of existing.results ?? []) {
+    if (allowedIds.has(row.role_id)) {
+      await env.DB.prepare(
+        "DELETE FROM user_roles WHERE user_id = ? AND role_id = ?",
+      )
+        .bind(userId, row.role_id)
+        .run();
+    }
+  }
 
   const now = Date.now();
   for (const rid of rawRoleIds) {
@@ -1049,9 +1110,15 @@ async function handleCitizens(
       ).all<{ citizen_id: string; n: number }>(),
     ]);
 
+    const canSeeHidden = canSeeHiddenIntelRoles(guard.isSuper, guard.permissions);
+    const hiddenRoles = canSeeHidden
+      ? { ids: new Set<string>(), namesLower: new Set<string>() }
+      : await getHiddenIntelRoleIds(env);
+
     const rolesByDiscord: Record<string, string[]> = {};
     const roleIdsByDiscord: Record<string, string[]> = {};
     for (const r of roleRows.results ?? []) {
+      if (hiddenRoles.ids.has(r.role_id)) continue;
       (rolesByDiscord[r.user_id] ??= []).push(r.name);
       if (r.is_super === 0) {
         (roleIdsByDiscord[r.user_id] ??= []).push(r.role_id);
@@ -1067,10 +1134,14 @@ async function handleCitizens(
       (rows.results ?? []).map((c) => {
         const rankId = normalizeRankId(ranks, c.rank_id);
         const pts = c.points ?? 0;
+        const safeTitle =
+          c.title && hiddenRoles.namesLower.has(c.title.trim().toLowerCase())
+            ? null
+            : c.title;
         return {
           id: c.id,
           name: c.name,
-          title: c.title,
+          title: safeTitle,
           rank_id: rankId,
           is_absent: (c.is_absent ?? 0) === 1,
           absence_note: c.absence_note ?? null,
@@ -1130,7 +1201,12 @@ async function handleCitizens(
       Array.isArray(body.role_ids) &&
       (guard.isSuper || guard.permissions.has("manage_users"))
     ) {
-      await syncNonSuperUserRoles(env, discordId, body.role_ids as unknown[]);
+      await syncNonSuperUserRoles(
+        env,
+        discordId,
+        body.role_ids as unknown[],
+        canSeeHiddenIntelRoles(guard.isSuper, guard.permissions),
+      );
     }
     await logAction(env, guard.user, "members", "Skyborn ajouté", name);
     return json({ id });
@@ -1379,7 +1455,12 @@ async function handleCitizens(
       Array.isArray(body.role_ids) &&
       (guard.isSuper || guard.permissions.has("manage_users"))
     ) {
-      await syncNonSuperUserRoles(env, discordId, body.role_ids as unknown[]);
+      await syncNonSuperUserRoles(
+        env,
+        discordId,
+        body.role_ids as unknown[],
+        canSeeHiddenIntelRoles(guard.isSuper, guard.permissions),
+      );
     }
     await logAction(
       env,
@@ -3524,6 +3605,10 @@ async function handleDonations(
       "donations.edit",
     ]);
     if (guard instanceof Response) return guard;
+    const canSeeHidden = canSeeHiddenIntelRoles(guard.isSuper, guard.permissions);
+    const hiddenRoles = canSeeHidden
+      ? { ids: new Set<string>(), namesLower: new Set<string>() }
+      : await getHiddenIntelRoleIds(env);
     const rows = await env.DB.prepare(
       `SELECT d.id, d.citizen_id, d.citizen_label, d.amount, d.occurred_at,
               d.description, d.created_by, d.created_at, d.in_vault,
@@ -3538,8 +3623,16 @@ async function handleDonations(
          FROM donations d
          LEFT JOIN citizens c ON c.id = d.citizen_id
         ORDER BY d.occurred_at DESC, d.created_at DESC`,
-    ).all();
-    return json(rows.results ?? []);
+    ).all<{ citizen_title: string | null; [k: string]: unknown }>();
+    return json(
+      (rows.results ?? []).map((row) => ({
+        ...row,
+        citizen_title: stripHiddenRoleNames(
+          row.citizen_title,
+          hiddenRoles.namesLower,
+        ),
+      })),
+    );
   }
 
   // POST /api/donations
@@ -4390,11 +4483,11 @@ async function handleSummary(
         ? env.DB.prepare("SELECT COUNT(*) AS n FROM citizens").first<{ n: number }>()
         : Promise.resolve({ n: 0 }),
       env.DB.prepare(
-        `SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+        `SELECT r.id, r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
           WHERE ur.user_id = ? ORDER BY r.is_super DESC, r.name COLLATE NOCASE`,
       )
         .bind(user.discord_id)
-        .all<{ name: string }>(),
+        .all<{ id: string; name: string }>(),
       env.DB.prepare(
         "SELECT id, name, title, rank_id, points FROM citizens WHERE discord_id = ? LIMIT 1",
       )
@@ -4408,7 +4501,13 @@ async function handleSummary(
         }>(),
     ]);
 
-  const myRoles = (myRolesRes.results ?? []).map((r) => r.name);
+  const canSeeHidden = canSeeHiddenIntelRoles(isSuper, permissions);
+  const hiddenRoles = canSeeHidden
+    ? { ids: new Set<string>(), namesLower: new Set<string>() }
+    : await getHiddenIntelRoleIds(env);
+  const myRoles = (myRolesRes.results ?? [])
+    .filter((r) => !hiddenRoles.ids.has(r.id))
+    .map((r) => r.name);
 
   let myMissionsCompleted = 0;
   let myMissionsActive = 0;
@@ -4591,7 +4690,17 @@ async function handleStats(
         last_donation: number;
       }>();
 
-    return json(rows.results ?? []);
+    const canSeeHidden = canSeeHiddenIntelRoles(guard.isSuper, guard.permissions);
+    const hiddenRoles = canSeeHidden
+      ? { ids: new Set<string>(), namesLower: new Set<string>() }
+      : await getHiddenIntelRoleIds(env);
+
+    return json(
+      (rows.results ?? []).map((row) => ({
+        ...row,
+        title: stripHiddenRoleNames(row.title, hiddenRoles.namesLower),
+      })),
+    );
   }
 
   return json({ error: "Route inconnue" }, 404);
@@ -4629,10 +4738,16 @@ async function handleOptions(
       "manage_users",
     ]);
     if (guard instanceof Response) return guard;
+    const canSeeHidden = canSeeHiddenIntelRoles(guard.isSuper, guard.permissions);
+    const hiddenRoles = canSeeHidden
+      ? { ids: new Set<string>(), namesLower: new Set<string>() }
+      : await getHiddenIntelRoleIds(env);
     const rows = await env.DB.prepare(
       "SELECT id, name FROM roles WHERE is_super = 0 ORDER BY name COLLATE NOCASE",
     ).all<{ id: string; name: string }>();
-    return json(rows.results ?? []);
+    return json(
+      (rows.results ?? []).filter((r) => !hiddenRoles.ids.has(r.id)),
+    );
   }
 
   return json({ error: "Route inconnue" }, 404);
@@ -4761,6 +4876,10 @@ async function handleAdmin(
   // --- Rôles ---
   if (parts[2] === "roles") {
     if (!parts[3] && request.method === "GET") {
+      const canSeeHidden = canSeeHiddenIntelRoles(isSuper, guard.permissions);
+      const hiddenRoles = canSeeHidden
+        ? { ids: new Set<string>(), namesLower: new Set<string>() }
+        : await getHiddenIntelRoleIds(env);
       const roles = await env.DB.prepare(
         "SELECT id, name, is_super FROM roles ORDER BY is_super DESC, name",
       ).all<{ id: string; name: string; is_super: number }>();
@@ -4772,12 +4891,14 @@ async function handleAdmin(
         (permsByRole[p.role_id] ??= []).push(p.permission);
       }
       return json(
-        (roles.results ?? []).map((r) => ({
-          id: r.id,
-          name: r.name,
-          isSuper: r.is_super === 1,
-          permissions: permsByRole[r.id] ?? [],
-        })),
+        (roles.results ?? [])
+          .filter((r) => !hiddenRoles.ids.has(r.id))
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            isSuper: r.is_super === 1,
+            permissions: permsByRole[r.id] ?? [],
+          })),
       );
     }
 
@@ -4877,6 +4998,10 @@ async function handleAdmin(
   // --- Utilisateurs ---
   if (parts[2] === "users") {
     if (!parts[3] && request.method === "GET") {
+      const canSeeHidden = canSeeHiddenIntelRoles(isSuper, guard.permissions);
+      const hiddenRoles = canSeeHidden
+        ? { ids: new Set<string>(), namesLower: new Set<string>() }
+        : await getHiddenIntelRoleIds(env);
       const users = await env.DB.prepare(
         "SELECT discord_id, username, avatar, last_seen FROM users ORDER BY username COLLATE NOCASE",
       ).all<{
@@ -4890,6 +5015,7 @@ async function handleAdmin(
       ).all<{ user_id: string; role_id: string }>();
       const rolesByUser: Record<string, string[]> = {};
       for (const r of roleAssign.results ?? []) {
+        if (hiddenRoles.ids.has(r.role_id)) continue;
         (rolesByUser[r.user_id] ??= []).push(r.role_id);
       }
       return json(
@@ -4906,6 +5032,10 @@ async function handleAdmin(
       if (!Array.isArray(body.roles)) {
         return json({ error: "body.roles manquant" }, 400);
       }
+      const canSeeHidden = canSeeHiddenIntelRoles(isSuper, guard.permissions);
+      const hiddenRoles = canSeeHidden
+        ? { ids: new Set<string>(), namesLower: new Set<string>() }
+        : await getHiddenIntelRoleIds(env);
       // Empêche de retirer son propre rôle super admin
       if (userId === user.discord_id && isSuper) {
         const placeholders = (body.roles as string[]).map(() => "?").join(",") || "''";
@@ -4921,11 +5051,28 @@ async function handleAdmin(
           );
         }
       }
-      await env.DB.prepare("DELETE FROM user_roles WHERE user_id = ?")
-        .bind(userId)
-        .run();
+      if (hiddenRoles.ids.size === 0) {
+        await env.DB.prepare("DELETE FROM user_roles WHERE user_id = ?")
+          .bind(userId)
+          .run();
+      } else {
+        const cur = await env.DB.prepare(
+          "SELECT role_id FROM user_roles WHERE user_id = ?",
+        )
+          .bind(userId)
+          .all<{ role_id: string }>();
+        for (const r of cur.results ?? []) {
+          if (!hiddenRoles.ids.has(r.role_id)) {
+            await env.DB.prepare(
+              "DELETE FROM user_roles WHERE user_id = ? AND role_id = ?",
+            )
+              .bind(userId, r.role_id)
+              .run();
+          }
+        }
+      }
       for (const rid of body.roles as string[]) {
-        if (typeof rid !== "string") continue;
+        if (typeof rid !== "string" || hiddenRoles.ids.has(rid)) continue;
         await env.DB.prepare(
           "INSERT OR IGNORE INTO user_roles (user_id, role_id, granted_at) VALUES (?, ?, ?)",
         )
