@@ -9,11 +9,13 @@ import type {
   AnnouncementPreset,
   AuditLog,
   Citizen,
+  CitizenOption,
   CitizenPointsResponse,
   DiscordWebhookSettings,
   Donation,
   Expense,
   Gain,
+  GuardShift,
   IntelCategory,
   IntelReport,
   MeResponse,
@@ -113,6 +115,10 @@ export async function fetchUserOptions(): Promise<UserOption[]> {
 
 export async function fetchRoleOptions(): Promise<RoleOption[]> {
   return (await apiJson<RoleOption[]>("/api/options/roles")) ?? [];
+}
+
+export async function fetchCitizenOptions(): Promise<CitizenOption[]> {
+  return (await apiJson<CitizenOption[]>("/api/options/citizens")) ?? [];
 }
 
 /* ===== Rangs ===== */
@@ -491,6 +497,33 @@ export async function deleteReport(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/reports/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/* ===== Tours de garde des Nébuleuses ===== */
+
+export async function fetchGuardShifts(): Promise<GuardShift[]> {
+  return (await apiJson<GuardShift[]>("/api/guard-shifts")) ?? [];
+}
+
+export async function createGuardShift(data: {
+  citizen_id: string;
+  shift_date: number;
+  start_time: string;
+  end_time: string;
+}): Promise<{ id: string } | { error: string }> {
+  const res = await apiJsonOrError<{ id: string }>("/api/guard-shifts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.data ?? { error: res.error ?? "Erreur inconnue" };
+}
+
+export async function deleteGuardShift(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(
+    `/api/guard-shifts/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
 }
 
 /* ===== Recherche ===== */

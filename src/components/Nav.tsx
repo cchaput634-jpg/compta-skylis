@@ -159,7 +159,7 @@ export function Nav({
               active={view === "reports"}
               onClick={() => onView("reports")}
               icon={<ShieldAlert className="h-4 w-4" />}
-              label="Rapports"
+              label="Nébuleuses"
             />
           )}
           {canSeeResearch && (

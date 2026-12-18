@@ -78,6 +78,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (section === "pending-users") return handlePendingUsers(request, env, parts);
   if (section === "missions") return handleMissions(request, env, parts);
   if (section === "reports") return handleReports(request, env, parts);
+  if (section === "guard-shifts") return handleGuardShifts(request, env, parts);
   if (section === "research") return handleResearch(request, env, parts);
   if (section === "intel") return handleIntel(request, env, parts);
   if (section === "notes") return handleNotes(request, env, parts);
@@ -2844,6 +2845,164 @@ async function handleReports(
 }
 
 /* =========================================================
+   TOURS DE GARDE DES NÉBULEUSES
+   ========================================================= */
+
+const TIME_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+async function handleGuardShifts(
+  request: Request,
+  env: Env,
+  parts: string[],
+): Promise<Response> {
+  // GET /api/guard-shifts
+  if (!parts[2] && request.method === "GET") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.view",
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const rows = await env.DB.prepare(
+      `SELECT gs.id, gs.citizen_id,
+              COALESCE(c.name, gs.citizen_name) AS citizen_name,
+              c.discord_id AS citizen_discord_id,
+              gs.shift_date, gs.start_time, gs.end_time,
+              gs.created_by, gs.created_at
+         FROM guard_shifts gs
+         LEFT JOIN citizens c ON c.id = gs.citizen_id
+        ORDER BY gs.shift_date DESC, gs.start_time DESC, gs.created_at DESC`,
+    ).all<{
+      id: string;
+      citizen_id: string;
+      citizen_name: string | null;
+      citizen_discord_id: string | null;
+      shift_date: number;
+      start_time: string;
+      end_time: string;
+      created_by: string;
+      created_at: number;
+    }>();
+
+    return json(rows.results ?? []);
+  }
+
+  // POST /api/guard-shifts
+  if (!parts[2] && request.method === "POST") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const body = await readJsonBody(request);
+    const citizenId = str(body.citizen_id);
+    const startTime = str(body.start_time);
+    const endTime = str(body.end_time);
+    const shiftDate = num(body.shift_date) ?? Date.now();
+
+    if (!citizenId) return json({ error: "Nom requis" }, 400);
+    if (!startTime || !TIME_HHMM_RE.test(startTime)) {
+      return json({ error: "Heure de début invalide (format HH:MM)" }, 400);
+    }
+    if (!endTime || !TIME_HHMM_RE.test(endTime)) {
+      return json({ error: "Heure de fin invalide (format HH:MM)" }, 400);
+    }
+    if (startTime === endTime) {
+      return json(
+        { error: "L'heure de fin doit être différente de l'heure de début." },
+        400,
+      );
+    }
+
+    const citizen = await env.DB.prepare(
+      "SELECT id, name FROM citizens WHERE id = ?",
+    )
+      .bind(citizenId)
+      .first<{ id: string; name: string }>();
+    if (!citizen) return json({ error: "Membre introuvable" }, 404);
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+
+    await env.DB.prepare(
+      `INSERT INTO guard_shifts
+         (id, citizen_id, citizen_name, shift_date, start_time, end_time, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        citizen.id,
+        citizen.name,
+        shiftDate,
+        startTime,
+        endTime,
+        guard.user.discord_id,
+        now,
+      )
+      .run();
+
+    await logAction(
+      env,
+      guard.user,
+      "reports",
+      "Tour de garde enregistré",
+      `${citizen.name} (${startTime} – ${endTime})`,
+    );
+    return json({ id });
+  }
+
+  // DELETE /api/guard-shifts/:id
+  if (parts[2] && request.method === "DELETE") {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.create",
+      "reports.manage",
+    ]);
+    if (guard instanceof Response) return guard;
+
+    const id = decodeURIComponent(parts[2]);
+    const existing = await env.DB.prepare(
+      `SELECT gs.id, gs.created_by, COALESCE(c.name, gs.citizen_name) AS citizen_name,
+              c.discord_id AS citizen_discord_id, gs.start_time, gs.end_time
+         FROM guard_shifts gs
+         LEFT JOIN citizens c ON c.id = gs.citizen_id
+        WHERE gs.id = ?`,
+    )
+      .bind(id)
+      .first<{
+        id: string;
+        created_by: string;
+        citizen_name: string | null;
+        citizen_discord_id: string | null;
+        start_time: string;
+        end_time: string;
+      }>();
+    if (!existing) return json({ error: "Tour de garde introuvable" }, 404);
+
+    const canManage = guard.isSuper || guard.permissions.has("reports.manage");
+    const isOwner =
+      existing.created_by === guard.user.discord_id ||
+      existing.citizen_discord_id === guard.user.discord_id;
+    if (!canManage && !isOwner) {
+      return json({ error: "Permission insuffisante." }, 403);
+    }
+
+    await env.DB.prepare("DELETE FROM guard_shifts WHERE id = ?").bind(id).run();
+    await logAction(
+      env,
+      guard.user,
+      "reports",
+      "Tour de garde supprimé",
+      `${existing.citizen_name ?? "Inconnu"} (${existing.start_time} – ${existing.end_time})`,
+    );
+    return json({ ok: true });
+  }
+
+  return json({ error: "Route inconnue" }, 404);
+}
+
+/* =========================================================
    RECHERCHE (Rapports du groupe de recherche)
    ========================================================= */
 
@@ -4718,6 +4877,23 @@ async function handleOptions(
 ): Promise<Response> {
   if (request.method !== "GET") return json({ error: "Route inconnue" }, 404);
 
+  // GET /api/options/citizens — liste légère des Skyborns (pour listes déroulantes)
+  if (parts[2] === "citizens" && !parts[3]) {
+    const guard = await requirePermissionAny(env, request, [
+      "reports.view",
+      "reports.create",
+      "reports.manage",
+      "citizens.view",
+      "citizens.edit",
+      "manage_users",
+    ]);
+    if (guard instanceof Response) return guard;
+    const rows = await env.DB.prepare(
+      "SELECT id, name, title, discord_id FROM citizens ORDER BY name COLLATE NOCASE",
+    ).all<{ id: string; name: string; title: string | null; discord_id: string | null }>();
+    return json(rows.results ?? []);
+  }
+
   // GET /api/options/users — utilisateurs Discord qui se sont connectés
   if (parts[2] === "users" && !parts[3]) {
     const guard = await requirePermissionAny(env, request, [
@@ -5221,6 +5397,16 @@ async function ensureSchema(env: Env) {
        mission_id TEXT, is_confidential INTEGER NOT NULL DEFAULT 0,
        author_id TEXT NOT NULL, author_name TEXT,
        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS guard_shifts (
+       id TEXT PRIMARY KEY,
+       citizen_id TEXT NOT NULL,
+       citizen_name TEXT,
+       shift_date INTEGER NOT NULL,
+       start_time TEXT NOT NULL,
+       end_time TEXT NOT NULL,
+       created_by TEXT NOT NULL,
+       created_at INTEGER NOT NULL
      )`,
     `CREATE TABLE IF NOT EXISTS research_reports (
        id TEXT PRIMARY KEY,

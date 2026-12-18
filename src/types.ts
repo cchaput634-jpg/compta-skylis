@@ -166,6 +166,25 @@ export interface ReportItem {
   updated_at: number;
 }
 
+export interface CitizenOption {
+  id: string;
+  name: string;
+  title: string | null;
+  discord_id: string | null;
+}
+
+export interface GuardShift {
+  id: string;
+  citizen_id: string;
+  citizen_name: string | null;
+  citizen_discord_id: string | null;
+  shift_date: number;
+  start_time: string;
+  end_time: string;
+  created_by: string;
+  created_at: number;
+}
+
 export type ResearchCategory = "decouverte" | "experience" | "analyse";
 
 export interface ResearchReport {

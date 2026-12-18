@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
+  Clock,
   Eye,
   FileText,
   Lock,
@@ -33,6 +34,9 @@ import type {
   ReportStatus,
 } from "@/types";
 import { InlineConfirmButton } from "./InlineConfirmButton";
+import { GuardShiftsPage } from "./GuardShiftsPage";
+
+type NebuleuseTab = "reports" | "guard_shifts";
 
 interface Props {
   currentUserId: string;
@@ -102,6 +106,7 @@ export function ReportsPage({
   canManage,
   canConfidential,
 }: Props) {
+  const [tab, setTab] = useState<NebuleuseTab>("reports");
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,7 +158,45 @@ export function ReportsPage({
   }, [reports, categoryFilter, statusFilter, onlyConfidential, query]);
 
   return (
-    <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
+    <div>
+      {/* Sous-navigation Nébuleuses */}
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-5">
+        <div className="inline-flex items-center flex-wrap gap-1.5 p-1.5 rounded-xl bg-white/70 border border-sky-200/80 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setTab("reports")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
+              tab === "reports"
+                ? "bg-sky-700 text-white shadow-xs"
+                : "text-sky-800 hover:bg-sky-50"
+            }`}
+          >
+            <ShieldAlert className="h-4 w-4" />
+            <span>Rapports</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("guard_shifts")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-display tracking-wider transition-colors ${
+              tab === "guard_shifts"
+                ? "bg-sky-700 text-white shadow-xs"
+                : "text-sky-800 hover:bg-sky-50"
+            }`}
+          >
+            <Clock className="h-4 w-4" />
+            <span>Tours de garde</span>
+          </button>
+        </div>
+      </div>
+
+      {tab === "guard_shifts" ? (
+        <GuardShiftsPage
+          currentUserId={currentUserId}
+          canCreate={canCreate}
+          canManage={canManage}
+        />
+      ) : (
+        <section className="w-full max-w-6xl mx-auto px-4 sm:px-8 pt-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl text-sky-gradient tracking-wider title-shimmer">
@@ -379,7 +422,9 @@ export function ReportsPage({
           />
         )}
       </AnimatePresence>
-    </section>
+        </section>
+      )}
+    </div>
   );
 }
 

@@ -146,6 +146,21 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_category ON reports(category);
 
+/* ===== Tours de garde des Nébuleuses ===== */
+CREATE TABLE IF NOT EXISTS guard_shifts (
+  id           TEXT PRIMARY KEY,
+  citizen_id   TEXT NOT NULL,
+  citizen_name TEXT,
+  shift_date   INTEGER NOT NULL,
+  start_time   TEXT NOT NULL,
+  end_time     TEXT NOT NULL,
+  created_by   TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  FOREIGN KEY (citizen_id) REFERENCES citizens(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_guard_shifts_date ON guard_shifts(shift_date DESC, start_time DESC);
+
 /* ===== Notes (Post-it Nation & Haut Conseil) ===== */
 CREATE TABLE IF NOT EXISTS notes (
   id              TEXT PRIMARY KEY,
