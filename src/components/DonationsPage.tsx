@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   createDonation,
   deleteDonation,
+  fetchCitizenLateTaxes,
   fetchCitizens,
   fetchDonations,
   updateDonation,
+  type CitizenLateTaxesResponse,
 } from "@/lib/api";
-import { formatDate, dateInputValue, parseDateInput } from "@/lib/format";
+import { formatAmount, formatDate, dateInputValue, parseDateInput } from "@/lib/format";
 import type { Citizen, Donation } from "@/types";
 import { CitizenPicker, type PickerValue } from "./CitizenPicker";
 import { Amount } from "./Amount";
-import { InlineConfirmButton } from "./InlineConfirmButton";
+import { InlineConfirmButton, showToastMessage } from "./InlineConfirmButton";
 
 interface Props {
   canEdit: boolean;
@@ -340,8 +342,53 @@ function DonationFormModal({
     dateInputValue(donation?.occurred_at ?? Date.now()),
   );
   const [description, setDescription] = useState(donation?.description ?? "");
+  const [applyLateTaxes, setApplyLateTaxes] = useState(true);
+  const [lateInfo, setLateInfo] = useState<CitizenLateTaxesResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (donation || picker.kind !== "citizen") {
+      setLateInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchCitizenLateTaxes(picker.citizenId).then((res) => {
+      if (!cancelled) setLateInfo(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [donation, picker]);
+
+  const latePreview = useMemo(() => {
+    if (donation || !lateInfo || lateInfo.late_weeks.length === 0) return null;
+    const amt = parseInt(amount, 10);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return {
+        paidCount: 0,
+        taxesPaid: 0,
+        remaining: 0,
+        hasAmount: false,
+      };
+    }
+    let rem = amt;
+    let paidCount = 0;
+    let taxesPaid = 0;
+    for (const lw of lateInfo.late_weeks) {
+      if (lw.amount <= 0) continue;
+      if (rem < lw.amount) break;
+      rem -= lw.amount;
+      taxesPaid += lw.amount;
+      paidCount++;
+    }
+    return {
+      paidCount,
+      taxesPaid,
+      remaining: rem,
+      hasAmount: true,
+    };
+  }, [donation, lateInfo, amount]);
 
   async function handleSave() {
     setError(null);
@@ -361,6 +408,7 @@ function DonationFormModal({
       amount: amt,
       occurred_at: occurredAt,
       description: description.trim() || undefined,
+      apply_late_taxes: !donation ? applyLateTaxes : undefined,
     };
     setSaving(true);
     if (donation) {
@@ -371,6 +419,19 @@ function DonationFormModal({
         setError(res.error);
         setSaving(false);
         return;
+      }
+      if (res.paid_weeks.length > 0) {
+        const wCount = res.paid_weeks.length;
+        const wLabel = `${wCount} semaine${wCount > 1 ? "s" : ""} d'impôts en retard réglée${wCount > 1 ? "s" : ""} (${formatAmount(res.taxes_paid_amount)})`;
+        if (res.donation_amount > 0) {
+          showToastMessage(
+            `${wLabel} + don de ${formatAmount(res.donation_amount)} enregistré.`,
+          );
+        } else {
+          showToastMessage(
+            `${wLabel} (montant intégralement affecté aux impôts).`,
+          );
+        }
       }
     }
     onSaved();
@@ -439,6 +500,65 @@ function DonationFormModal({
               />
             </div>
           </div>
+
+          {!donation && lateInfo && lateInfo.late_weeks.length > 0 && (
+            <div className="rounded-xl border border-amber-300/80 bg-amber-50/80 dark:bg-amber-950/30 dark:border-amber-500/40 p-3 space-y-2 text-xs">
+              <div className="flex items-center gap-1.5 font-medium text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  Impôts en retard : {lateInfo.late_weeks.length} semaine
+                  {lateInfo.late_weeks.length > 1 ? "s" : ""} (
+                  {formatAmount(lateInfo.late_total)})
+                </span>
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer text-amber-950 dark:text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={applyLateTaxes}
+                  onChange={(e) => setApplyLateTaxes(e.target.checked)}
+                  className="h-4 w-4 accent-amber-600"
+                />
+                <span>
+                  Déduire les impôts en retard et les passer en payé
+                </span>
+              </label>
+
+              {applyLateTaxes && latePreview?.hasAmount && (
+                <div className="pt-1 border-t border-amber-300/60 dark:border-amber-500/30 text-amber-900/90 dark:text-amber-200/90">
+                  {latePreview.paidCount > 0 ? (
+                    latePreview.remaining > 0 ? (
+                      <>
+                        <strong>
+                          {latePreview.paidCount} semaine
+                          {latePreview.paidCount > 1 ? "s" : ""}
+                        </strong>{" "}
+                        réglée{latePreview.paidCount > 1 ? "s" : ""} (
+                        <strong>-{formatAmount(latePreview.taxesPaid)}</strong>)
+                        {" · "}don enregistré :{" "}
+                        <strong>{formatAmount(latePreview.remaining)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        Tout le montant règlera{" "}
+                        <strong>
+                          {latePreview.paidCount} semaine
+                          {latePreview.paidCount > 1 ? "s" : ""}
+                        </strong>{" "}
+                        d&apos;impôts en retard (aucun don supplémentaire).
+                      </>
+                    )
+                  ) : (
+                    <>
+                      Montant inférieur à la plus ancienne semaine due (
+                      {formatAmount(lateInfo.late_weeks[0].amount)}) — le don
+                      complet sera enregistré.
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <label className="label">Description</label>
             <textarea

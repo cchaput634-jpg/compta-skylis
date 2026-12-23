@@ -3809,32 +3809,126 @@ async function handleDonations(
       return json({ error: "Donateur manquant" }, 400);
     }
     const occurred = num(body.occurred_at) ?? Date.now();
-    const id = crypto.randomUUID();
     const now = Date.now();
-    await env.DB.prepare(
-      `INSERT INTO donations
-         (id, citizen_id, citizen_label, amount, occurred_at, description, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        id,
-        citizenId || null,
-        citizenId ? null : citizenLabel,
-        amount,
-        occurred,
-        str(body.description),
-        guard.user.discord_id,
-        now,
+    const applyLateTaxes = body.apply_late_taxes !== false;
+
+    let remainingAmount = Math.floor(amount);
+    let taxesPaidTotal = 0;
+    const paidWeeks: Array<{ week_key: string; amount: number }> = [];
+    let citizenName: string | null = null;
+
+    if (citizenId) {
+      const citizenRow = await env.DB.prepare(
+        "SELECT id, name, created_at, is_absent FROM citizens WHERE id = ?",
       )
-      .run();
-    await logAction(
-      env,
-      guard.user,
-      "economy",
-      `Don enregistré (+${amount})`,
-      citizenLabel ?? str(body.description) ?? undefined,
-    );
-    return json({ id });
+        .bind(citizenId)
+        .first<{
+          id: string;
+          name: string;
+          created_at: number;
+          is_absent: number;
+        }>();
+      if (citizenRow) {
+        citizenName = citizenRow.name;
+        if (applyLateTaxes) {
+          const currentWeekKey = getCurrentWeekKey();
+          const lateMap = await computeLateTaxesByCitizen(env, currentWeekKey, [
+            citizenRow,
+          ]);
+          const lateWeeks = (lateMap[citizenRow.id] ?? [])
+            .slice()
+            .sort((a, b) => a.week_key.localeCompare(b.week_key));
+
+          for (const lw of lateWeeks) {
+            if (lw.amount <= 0) continue;
+            if (remainingAmount < lw.amount) break;
+
+            const existingPay = await env.DB.prepare(
+              "SELECT note FROM tax_payments WHERE week_key = ? AND citizen_id = ?",
+            )
+              .bind(lw.week_key, citizenRow.id)
+              .first<{ note: string | null }>();
+            const baseNote = existingPay?.note?.trim();
+            const nextNote = baseNote
+              ? baseNote.includes("Payé via don")
+                ? baseNote
+                : `${baseNote} · Payé via don`
+              : "Payé via don";
+
+            await env.DB.prepare(
+              `INSERT INTO tax_payments (week_key, citizen_id, status, amount, note, paid_at, updated_by, updated_at)
+               VALUES (?, ?, 'paid', ?, ?, ?, ?, ?)
+               ON CONFLICT(week_key, citizen_id) DO UPDATE SET
+                 status     = 'paid',
+                 amount     = excluded.amount,
+                 note       = excluded.note,
+                 paid_at    = excluded.paid_at,
+                 updated_by = excluded.updated_by,
+                 updated_at = excluded.updated_at`,
+            )
+              .bind(
+                lw.week_key,
+                citizenRow.id,
+                lw.amount,
+                nextNote,
+                occurred,
+                guard.user.discord_id,
+                now,
+              )
+              .run();
+
+            remainingAmount -= lw.amount;
+            taxesPaidTotal += lw.amount;
+            paidWeeks.push(lw);
+          }
+
+          if (paidWeeks.length > 0) {
+            await logAction(
+              env,
+              guard.user,
+              "economy",
+              `Impôts en retard réglés via don (+${taxesPaidTotal} C)`,
+              `${citizenRow.name} · ${paidWeeks.map((w) => w.week_key).join(", ")}`,
+            );
+          }
+        }
+      }
+    }
+
+    let id: string | null = null;
+    if (remainingAmount > 0) {
+      id = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO donations
+           (id, citizen_id, citizen_label, amount, occurred_at, description, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          id,
+          citizenId || null,
+          citizenId ? null : citizenLabel,
+          remainingAmount,
+          occurred,
+          str(body.description),
+          guard.user.discord_id,
+          now,
+        )
+        .run();
+      await logAction(
+        env,
+        guard.user,
+        "economy",
+        `Don enregistré (+${remainingAmount})`,
+        citizenName ?? citizenLabel ?? str(body.description) ?? undefined,
+      );
+    }
+
+    return json({
+      id,
+      donation_amount: remainingAmount,
+      taxes_paid_amount: taxesPaidTotal,
+      paid_weeks: paidWeeks,
+    });
   }
 
   // PATCH /api/donations/:id
@@ -4233,6 +4327,38 @@ async function handleTaxes(
   env: Env,
   parts: string[],
 ): Promise<Response> {
+  // GET /api/taxes/late/:citizenId — retards d'impôts d'un membre (utilisé aussi par les Dons)
+  if (parts[2] === "late" && parts[3] && request.method === "GET") {
+    const guard = await requirePermissionAny(env, request, [
+      "donations.edit",
+      "taxes.view",
+      "taxes.edit",
+    ]);
+    if (guard instanceof Response) return guard;
+    const citizenId = decodeURIComponent(parts[3]);
+    const citizen = await env.DB.prepare(
+      "SELECT id, created_at, is_absent FROM citizens WHERE id = ?",
+    )
+      .bind(citizenId)
+      .first<{ id: string; created_at: number; is_absent: number }>();
+    if (!citizen) {
+      return json({ citizen_id: citizenId, late_weeks: [], late_total: 0 });
+    }
+    const currentWeekKey = getCurrentWeekKey();
+    const lateMap = await computeLateTaxesByCitizen(env, currentWeekKey, [
+      citizen,
+    ]);
+    const lateWeeks = (lateMap[citizen.id] ?? [])
+      .filter((lw) => lw.amount > 0)
+      .sort((a, b) => a.week_key.localeCompare(b.week_key));
+    const lateTotal = lateWeeks.reduce((acc, lw) => acc + lw.amount, 0);
+    return json({
+      citizen_id: citizen.id,
+      late_weeks: lateWeeks,
+      late_total: lateTotal,
+    });
+  }
+
   // GET /api/taxes?week=YYYY-MM-DD
   if (!parts[2] && request.method === "GET") {
     const user = await getSessionUser(env, request);

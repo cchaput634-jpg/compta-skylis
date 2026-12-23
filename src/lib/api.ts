@@ -634,14 +634,22 @@ export async function fetchDonations(): Promise<Donation[]> {
   return (await apiJson<Donation[]>("/api/donations")) ?? [];
 }
 
+export interface CreateDonationResult {
+  id: string | null;
+  donation_amount: number;
+  taxes_paid_amount: number;
+  paid_weeks: Array<{ week_key: string; amount: number }>;
+}
+
 export async function createDonation(data: {
   citizen_id?: string;
   citizen_label?: string;
   amount: number;
   occurred_at?: number;
   description?: string;
-}): Promise<{ id: string } | { error: string }> {
-  const res = await apiJsonOrError<{ id: string }>("/api/donations", {
+  apply_late_taxes?: boolean;
+}): Promise<CreateDonationResult | { error: string }> {
+  const res = await apiJsonOrError<CreateDonationResult>("/api/donations", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -1020,6 +1028,20 @@ export async function deleteUser(userId: string): Promise<void> {
 export async function fetchTaxes(weekKey?: string): Promise<TaxWeekResponse | null> {
   const qs = weekKey ? `?week=${encodeURIComponent(weekKey)}` : "";
   return apiJson<TaxWeekResponse>(`/api/taxes${qs}`);
+}
+
+export interface CitizenLateTaxesResponse {
+  citizen_id: string;
+  late_weeks: Array<{ week_key: string; amount: number }>;
+  late_total: number;
+}
+
+export async function fetchCitizenLateTaxes(
+  citizenId: string,
+): Promise<CitizenLateTaxesResponse | null> {
+  return apiJson<CitizenLateTaxesResponse>(
+    `/api/taxes/late/${encodeURIComponent(citizenId)}`,
+  );
 }
 
 export async function saveTaxSettings(data: {
